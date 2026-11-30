@@ -627,7 +627,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (linkGithub) {
     linkGithub.addEventListener('click', (e) => {
       e.preventDefault();
-      chrome.tabs.create({ url: 'https://github.com/im-n10s' });
+      chrome.tabs.create({ url: 'https://github.com/n10s-exe' });
     });
   }
 
