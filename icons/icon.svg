@@ -1,68 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <!-- Background Gradient -->
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b0f19" />
-      <stop offset="50%" stop-color="#111827" />
-      <stop offset="100%" stop-color="#1e1b4b" />
-    </linearGradient>
+  <!-- Pure Black Squircle Base with Subtle Inner Hairline Border -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="#000000" />
+  <rect x="21" y="21" width="470" height="470" rx="111" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="10" />
 
-    <!-- Border Ring Gradient -->
-    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8" />
-      <stop offset="50%" stop-color="#6366f1" />
-      <stop offset="100%" stop-color="#ec4899" />
-    </linearGradient>
+  <!-- Bold X-Identity Split-Stroke Mark -->
+  <!-- Cross Diagonal (Top-Right to Bottom-Left) -->
+  <polygon points="356,92 404,92 156,340 108,340" fill="#FFFFFF" />
+  <!-- Main Split-Stroke Diagonal (Top-Left to Bottom-Right) -->
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M108,92 H204 L404,340 H308 Z M152,118 H184 L360,314 H328 Z" />
 
-    <!-- Arrow & Zip Gradient -->
-    <linearGradient id="arrowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8" />
-      <stop offset="50%" stop-color="#6366f1" />
-      <stop offset="100%" stop-color="#a855f7" />
-    </linearGradient>
-
-    <!-- Tray Glow -->
-    <linearGradient id="trayGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#06b6d4" />
-      <stop offset="50%" stop-color="#8b5cf6" />
-      <stop offset="100%" stop-color="#ec4899" />
-    </linearGradient>
-
-    <!-- Soft Ambient Glow -->
-    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="10" result="blur" />
-      <feComposite in="SourceGraphic" in2="blur" operator="over" />
-    </filter>
-  </defs>
-
-  <!-- Modern Squircle Base -->
-  <rect x="24" y="24" width="464" height="464" rx="116" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="10" />
-
-  <!-- Subtle Radial Glow Behind Core Emblem -->
-  <circle cx="256" cy="256" r="150" fill="#6366f1" fill-opacity="0.12" filter="url(#glow)" />
-
-  <!-- Outlined Geometric Media Frame -->
-  <rect x="110" y="110" width="292" height="230" rx="28" fill="none" stroke="#334155" stroke-width="6" stroke-dasharray="12 8" opacity="0.45" />
-
-  <!-- Sun / Media Dot in Frame -->
-  <circle cx="345" cy="165" r="18" fill="#f43f5e" opacity="0.8" />
-
-  <!-- Downloader Arrow & Zip Archive Motif -->
-  <g filter="url(#glow)">
-    <!-- Central Arrow Shaft with Rounded Head -->
-    <path d="M256 360 L166 270 C160 264 164 254 173 254 H222 V142 C222 135 228 130 235 130 H277 C284 130 290 135 290 142 V254 H339 C348 254 352 264 346 270 Z" fill="url(#arrowGrad)" />
-
-    <!-- Sleek Rounded Archive Tray / ZIP Capsule -->
-    <path d="M150 388 H362 C374 388 384 398 384 410 C384 422 374 432 362 432 H150 C138 432 128 422 128 410 C128 398 138 388 150 388 Z" fill="url(#trayGrad)" />
-
-    <!-- Modern ZIP Interlocking Teeth (Stylized White Marks) -->
-    <rect x="248" y="156" width="16" height="6" rx="3" fill="#ffffff" opacity="0.9" />
-    <rect x="248" y="178" width="16" height="6" rx="3" fill="#ffffff" opacity="0.9" />
-    <rect x="248" y="200" width="16" height="6" rx="3" fill="#ffffff" opacity="0.9" />
-    <rect x="248" y="222" width="16" height="6" rx="3" fill="#ffffff" opacity="0.9" />
-    <rect x="248" y="244" width="16" height="6" rx="3" fill="#ffffff" opacity="0.9" />
-  </g>
-
-  <!-- Top Glass Sheen -->
-  <path d="M50 140 C90 70 170 54 256 54 C342 54 422 70 462 140 C392 100 320 86 256 86 C192 86 120 100 50 140 Z" fill="#ffffff" fill-opacity="0.07" />
+  <!-- Integrated Minimal Downward Download Chevron -->
+  <polygon points="196,374 218,352 256,390 294,352 316,374 256,434" fill="#FFFFFF" />
 </svg>

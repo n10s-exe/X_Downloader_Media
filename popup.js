@@ -1,5 +1,5 @@
 /**
- * popup.js - Manages user interactions in "X Downloader Media",
+ * popup.js - Manages user interactions in "XDow",
  * supports Profile Media archiver, Backup Data (My Account) features,
  * multilingual Arabic/English localization (i18n) with instant RTL switching,
  * connects to active tab, renders dynamic user avatar, manages media filters & max limit,

@@ -1,6 +1,6 @@
-# X Downloader Media
+# XDow
 
-A lightweight and efficient Chrome/Brave extension designed to download high-quality media (images and videos) from any X (Twitter) profile, and securely backup your personal Bookmarks and Likes. 
+A lightweight and efficient Chrome/Brave extension designed to download high-quality media (images and videos) from any X (Twitter) profile, and securely backup your personal Bookmarks and Likes as media or clean `.txt` link lists.
 
 *This project was built through a collaborative effort of manual development, human curation, and AI assistance.*
 
