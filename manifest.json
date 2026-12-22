@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "XDow",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "Ultra-premium media archiver for Twitter/X profiles and personal account backups. Downloads original photos, highest bitrate MP4 videos, and exports Bookmarks/Likes as media or clean .txt link lists.",
   "icons": {
     "16": "icons/icon16.png",

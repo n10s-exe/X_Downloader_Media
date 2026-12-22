@@ -189,14 +189,175 @@ chrome.downloads.onChanged.addListener((delta) => {
   }
 });
 
+let badgeClearTimer = null;
+
+/**
+ * Derives the canonical persistent `activeJob` snapshot from `jobState`
+ * so popup hydration and chrome.storage.session always have one unified schema.
+ */
+function buildActiveJob() {
+  const phase = jobState.status || 'idle';
+  let canonicalStatus = 'idle';
+  let statusTextKey = jobState.jobType === 'backup' ? 'statusReadyBackup' : 'statusReady';
+  let progressPercent = 0;
+
+  switch (phase) {
+    case 'resolving':
+    case 'fetching':
+      canonicalStatus = 'running';
+      statusTextKey = jobState.jobType === 'backup' ? 'statusScanningBackup' : 'statusScanningApi';
+      progressPercent = 20;
+      break;
+    case 'buffering':
+      canonicalStatus = 'running';
+      statusTextKey = 'statusBuffering';
+      progressPercent = jobState.totalFound > 0
+        ? Math.min(85, Math.max(15, Math.round((jobState.totalBuffered / Math.max(jobState.totalFound, 1)) * 85)))
+        : 25;
+      break;
+    case 'zipping':
+      canonicalStatus = 'packaging';
+      statusTextKey = 'statusZipping';
+      progressPercent = Math.min(99, Math.max(85, Math.round(85 + (jobState.zipProgress || 0) * 0.14)));
+      break;
+    case 'downloading':
+      canonicalStatus = 'packaging';
+      statusTextKey = 'statusDownloading';
+      progressPercent = 95;
+      break;
+    case 'completed':
+      canonicalStatus = 'completed';
+      statusTextKey = jobState.errorCode === 'NO_MEDIA' ? 'statusNoMedia' : 'statusComplete';
+      progressPercent = 100;
+      break;
+    case 'error':
+      canonicalStatus = 'error';
+      statusTextKey = 'statusError';
+      progressPercent = 0;
+      break;
+    case 'cancelled':
+      canonicalStatus = 'cancelled';
+      statusTextKey = 'statusCancelled';
+      progressPercent = 0;
+      break;
+    case 'idle':
+    default:
+      canonicalStatus = 'idle';
+      statusTextKey = jobState.jobType === 'backup' ? 'statusReadyBackup' : 'statusReady';
+      progressPercent = 0;
+      break;
+  }
+
+  return {
+    // Canonical v6.2.0 persistent activeJob fields
+    status: canonicalStatus, // 'idle' | 'running' | 'packaging' | 'completed' | 'error' | 'cancelled'
+    phase,                   // fine-grained internal phase
+    mode: jobState.jobType || 'profile', // 'profile' | 'backup'
+    downloadMode: jobState.downloadMode || 'zip',
+    targetHandle: jobState.handle || jobState.twitterHandle || '',
+    targetAvatar: jobState.avatarUrl || '',
+    targetId: jobState.userId || '',
+    progressPercent,
+    statusTextKey,
+    totalCount: jobState.totalFound || 0,
+    imageCount: jobState.totalImages || 0,
+    videoCount: jobState.totalVideos || 0,
+    linkCount: jobState.totalLinks || 0,
+    bufferedCount: jobState.totalBuffered || 0,
+    bufferedPreviewUrls: jobState.recentThumbnails || [],
+    outputFilename: jobState.outputFilename || '',
+    // Legacy compatibility fields
+    jobType: jobState.jobType || 'profile',
+    handle: jobState.handle || '',
+    twitterHandle: jobState.twitterHandle || '',
+    backupFilename: jobState.backupFilename || 'My_Account_Backup.zip',
+    userId: jobState.userId || '',
+    avatarUrl: jobState.avatarUrl || '',
+    totalFound: jobState.totalFound || 0,
+    totalImages: jobState.totalImages || 0,
+    totalVideos: jobState.totalVideos || 0,
+    totalLinks: jobState.totalLinks || 0,
+    totalBuffered: jobState.totalBuffered || 0,
+    zipProgress: jobState.zipProgress || 0,
+    recentThumbnails: jobState.recentThumbnails || [],
+    errorMessage: jobState.errorMessage || null,
+    errorCode: jobState.errorCode || null,
+    logMessage: jobState.logMessage || ''
+  };
+}
+
+/**
+ * Updates the toolbar extension icon badge (monochrome #18181b bg, #ffffff text)
+ * so the user can track background progress while browsing other tabs.
+ */
+function updateActionBadge(activeJob) {
+  if (!chrome.action || typeof chrome.action.setBadgeText !== 'function') return;
+
+  if (badgeClearTimer) {
+    clearTimeout(badgeClearTimer);
+    badgeClearTimer = null;
+  }
+
+  try {
+    chrome.action.setBadgeBackgroundColor({ color: '#18181b' }).catch?.(() => {});
+    if (typeof chrome.action.setBadgeTextColor === 'function') {
+      chrome.action.setBadgeTextColor({ color: '#ffffff' }).catch?.(() => {});
+    }
+
+    if (activeJob.status === 'running' || activeJob.status === 'packaging') {
+      let badgeText = '...';
+      if (
+        (activeJob.phase === 'buffering' || activeJob.phase === 'zipping' || activeJob.phase === 'downloading') &&
+        activeJob.progressPercent > 0
+      ) {
+        badgeText = `${activeJob.progressPercent}%`;
+      } else if (activeJob.downloadMode === 'links' && activeJob.linkCount > 0) {
+        badgeText = activeJob.linkCount > 999 ? '999+' : String(activeJob.linkCount);
+      } else if (activeJob.totalCount > 0) {
+        badgeText = activeJob.totalCount > 999 ? '999+' : String(activeJob.totalCount);
+      }
+      chrome.action.setBadgeText({ text: badgeText }).catch?.(() => {});
+    } else if (activeJob.status === 'completed' && activeJob.errorCode !== 'NO_MEDIA') {
+      chrome.action.setBadgeText({ text: '✓' }).catch?.(() => {});
+      badgeClearTimer = setTimeout(() => {
+        chrome.action.setBadgeText({ text: '' }).catch?.(() => {});
+        badgeClearTimer = null;
+      }, 4000);
+    } else {
+      // Clear immediately on idle, cancelled, error, or empty results
+      chrome.action.setBadgeText({ text: '' }).catch?.(() => {});
+    }
+  } catch (e) {}
+}
+
+let activeJob = buildActiveJob();
+
+// Hydrate last session job state on service worker wake-up
+if (chrome.storage?.session) {
+  chrome.storage.session.get(['activeJob']).then((res) => {
+    if (res?.activeJob && activeJob.status === 'idle') {
+      const saved = res.activeJob;
+      // Only hydrate terminal states on cold SW restart (a running job cannot survive a SW kill)
+      if (saved.status === 'completed' || saved.status === 'error' || saved.status === 'cancelled') {
+        activeJob = saved;
+      }
+    }
+  }).catch(() => {});
+}
+
 function saveState() {
-  chrome.storage.local.set({ savedJobState: jobState });
+  activeJob = buildActiveJob();
+  if (chrome.storage?.session) {
+    chrome.storage.session.set({ activeJob }).catch(() => {});
+  }
+  chrome.storage.local.set({ savedJobState: activeJob }).catch?.(() => {});
 }
 
 function broadcastState(logOverride) {
   if (logOverride) jobState.logMessage = logOverride;
   saveState();
-  chrome.runtime.sendMessage({ action: 'JOB_STATE_UPDATE', state: jobState }).catch(() => {});
+  updateActionBadge(activeJob);
+  chrome.runtime.sendMessage({ action: 'JOB_PROGRESS', activeJob, state: activeJob }).catch(() => {});
 }
 
 let currentDownloadFilename = null;
@@ -1530,7 +1691,7 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
     }
 
     if (abortRequested) {
-      jobState.status = 'idle';
+      jobState.status = 'cancelled';
       broadcastState('Job cancelled.');
       return;
     }
@@ -1582,7 +1743,7 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
 
     const zipResult = await buildAndDownloadZip(allMedia, [], zipFilename, cleanTwitterHandle);
     if (zipResult.aborted || abortRequested) {
-      jobState.status = 'idle';
+      jobState.status = 'cancelled';
       broadcastState('Job cancelled.');
       return;
     }
@@ -1907,7 +2068,7 @@ async function startBackupJob(userOptions) {
     }
 
     if (abortRequested) {
-      jobState.status = 'idle';
+      jobState.status = 'cancelled';
       broadcastState('Backup cancelled.');
       return;
     }
@@ -2024,7 +2185,7 @@ async function startBackupJob(userOptions) {
 
     const zipResult = await buildAndDownloadZip(allMedia, textFiles, backupFilename, cleanHandle);
     if (zipResult.aborted || abortRequested) {
-      jobState.status = 'idle';
+      jobState.status = 'cancelled';
       broadcastState('Backup cancelled.');
       return;
     }
@@ -2171,13 +2332,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === 'CANCEL_JOB') {
     abortRequested = true;
     chrome.runtime.sendMessage({ target: 'offscreen', action: 'ABORT_OFFSCREEN_JOB' }).catch(() => {});
-    jobState.status = 'idle';
-    broadcastState('Job cancelled');
-    sendResponse({ ok: true });
+    jobState.status = 'cancelled';
+    broadcastState('Job cancelled.');
+    sendResponse({ ok: true, activeJob });
     return true;
   }
-  if (message.action === 'GET_STATE') {
-    sendResponse({ state: jobState });
+  if (message.action === 'RESET_JOB_STATE') {
+    if (activeJob.status !== 'running' && activeJob.status !== 'packaging') {
+      jobState.status = 'idle';
+      jobState.errorMessage = null;
+      jobState.errorCode = null;
+      jobState.totalFound = 0;
+      jobState.totalImages = 0;
+      jobState.totalVideos = 0;
+      jobState.totalLinks = 0;
+      jobState.totalBuffered = 0;
+      jobState.zipProgress = 0;
+      jobState.recentThumbnails = [];
+      jobState.outputFilename = '';
+      broadcastState('Ready');
+    }
+    sendResponse({ ok: true, activeJob });
+    return true;
+  }
+  if (message.action === 'GET_JOB_STATE' || message.action === 'GET_STATE') {
+    activeJob = buildActiveJob();
+    sendResponse({ activeJob, state: activeJob });
     return true;
   }
   if (message.action === 'STORE_INTERCEPTED_CREDENTIALS') {

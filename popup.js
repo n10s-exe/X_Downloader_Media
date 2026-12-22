@@ -8,6 +8,7 @@
 
 const TRANSLATIONS = {
   en: {
+    brandName: 'XDow',
     appSubtitle: 'High-speed in-memory media archiver',
     langSwitchText: 'AR',
     tabProfile: 'Profile',
@@ -59,6 +60,7 @@ const TRANSLATIONS = {
     statusZipping: 'Zipping',
     statusDownloading: 'Downloading',
     statusComplete: 'Done',
+    statusCancelled: 'Cancelled',
     statusNoMedia: 'No Media',
     statusNoMediaDesc: 'No matching media found.',
     statusScanningShort: 'Scanning...',
@@ -97,6 +99,7 @@ const TRANSLATIONS = {
     errBufferFailed: 'Failed to download media files. Check connection and retry.'
   },
   ar: {
+    brandName: 'اكس دونلودر',
     appSubtitle: 'مؤرشف وسائط فائق السرعة في الذاكرة',
     langSwitchText: 'EN',
     tabProfile: 'الملف',
@@ -148,6 +151,7 @@ const TRANSLATIONS = {
     statusZipping: 'جاري الضغط',
     statusDownloading: 'جاري التحميل',
     statusComplete: 'اكتمل',
+    statusCancelled: 'تم الإلغاء',
     statusNoMedia: 'لا توجد وسائط',
     statusNoMediaDesc: 'لم يتم العثور على وسائط مطابقة.',
     statusScanningShort: 'جاري الفحص...',
@@ -549,6 +553,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 1. Flip DOM direction and language attribute
     document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
     document.documentElement.lang = currentLang;
+    document.title = t('brandName');
 
     // 2. Update language switcher button text
     if (langSwitchText) {
@@ -755,9 +760,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   /**
    * Tab Switching: Profile Media vs Account Backup
    */
-  function switchMode(mode) {
+  function switchMode(mode, force = false) {
+    if (isJobRunning && !force) return;
     currentMode = mode;
-    chrome.storage.local.set({ activeMode: mode });
+    if (!isJobRunning) {
+      chrome.storage.local.set({ activeMode: mode });
+    }
 
     if (mode === 'profile') {
       tabProfile.classList.add('active');
@@ -854,11 +862,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       updateBackupSubRowsUI();
 
-      // 4. Active mode tab
-      if (res.activeMode === 'backup') {
-        switchMode('backup');
-      } else {
-        switchMode('profile');
+      // 4. Active mode tab (do NOT override if a background job is already running)
+      if (!isJobRunning) {
+        if (res.activeMode === 'backup') {
+          switchMode('backup');
+        } else {
+          switchMode('profile');
+        }
       }
 
       // 5. Fetch logged-in user profile for Backup card
@@ -1062,105 +1072,144 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // 1. Initial State Sync with Service Worker
+  // 1. Instant State Hydration from Background Service Worker (or chrome.storage.session)
+  let hydratedJob = null;
   try {
-    const bgResponse = await chrome.runtime.sendMessage({ action: 'GET_STATE' });
-    if (bgResponse && bgResponse.state) {
-      applyJobState(bgResponse.state);
-    }
+    const bgResponse = await chrome.runtime.sendMessage({ action: 'GET_JOB_STATE' });
+    hydratedJob = bgResponse?.activeJob || bgResponse?.state || null;
   } catch (err) {
-    console.debug('[Popup] Error syncing with background state:', err);
+    console.debug('[Popup] Error querying GET_JOB_STATE:', err);
   }
 
-  // 2. Query Active Tab for Profile Context
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.url) {
-      setNotOnTwitterState();
-      return;
-    }
+  if (!hydratedJob && chrome.storage?.session) {
+    try {
+      const sessionRes = await chrome.storage.session.get(['activeJob']);
+      hydratedJob = sessionRes?.activeJob || null;
+    } catch (err) {}
+  }
 
-    const isTwitterUrl = tab.url.includes('twitter.com') || tab.url.includes('x.com');
-    if (!isTwitterUrl) {
-      setNotOnTwitterState();
-      return;
-    }
+  if (hydratedJob && hydratedJob.status && hydratedJob.status !== 'idle') {
+    applyJobState(hydratedJob);
+  }
 
-    chrome.tabs.sendMessage(tab.id, { action: 'GET_PAGE_INFO' }, (response) => {
-      if (chrome.runtime.lastError || !response) {
-        profileStatus = 'reload_tab';
-        updateProfileCardUI();
-        btnDownload.disabled = true;
-        return;
-      }
+  // 2. Query Active Tab for Profile Context (NEVER overwrite an active running/packaging job!)
+  const hasActiveBgJob =
+    hydratedJob && (hydratedJob.status === 'running' || hydratedJob.status === 'packaging');
+  const hasTerminalBgJob =
+    hydratedJob && (hydratedJob.status === 'completed' || hydratedJob.status === 'error');
 
-      // Check logged-in user avatar extracted from DOM
-      if (response.loggedInAvatarUrl) {
-        renderBackupAvatar(response.loggedInAvatarUrl);
-        chrome.storage.local.set({ cachedMyAvatar: response.loggedInAvatarUrl });
-      }
+  if (!hasActiveBgJob) {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const isTwitterUrl = Boolean(tab?.url && (tab.url.includes('twitter.com') || tab.url.includes('x.com')));
 
-      if (response.isProfile && response.handle) {
-        activeHandle = String(response.handle).replace(/^@+/, '').trim();
-        activeUserId = response.userId || null;
-
-        // Dynamic High-Resolution Avatar
-        if (response.avatarUrl) {
-          renderAvatar(response.avatarUrl);
-        }
-
-        updateDestFolderText();
-
-        if (activeUserId) {
-          // User ID resolved immediately from DOM -> safe to show green PROFILE READY badge
-          profileStatus = 'ready';
-          updateProfileCardUI();
-          if (!isJobRunning && currentMode === 'profile') {
-            validateFilterSelection();
-          }
-        } else {
-          // User ID not in DOM -> show non-green Resolving badge and resolve via API first
-          profileStatus = 'resolving';
-          updateProfileCardUI();
-          if (!isJobRunning && currentMode === 'profile') {
-            validateFilterSelection();
-          }
-
-          chrome.runtime.sendMessage(
-            { action: 'RESOLVE_PROFILE', handle: activeHandle },
-            (resolveRes) => {
-              if (chrome.runtime.lastError || !resolveRes || !resolveRes.ok || !resolveRes.userId) {
-                profileStatus = 'resolve_error';
-                profileResolveErrorCode = resolveRes?.errorCode || 'RESOLVE_FAILED';
-                profileResolveErrorRaw =
-                  resolveRes?.error || chrome.runtime.lastError?.message || null;
-                updateProfileCardUI();
-                if (!isJobRunning && currentMode === 'profile') {
-                  validateFilterSelection();
-                }
-                return;
-              }
-
-              activeUserId = resolveRes.userId;
-              if (resolveRes.avatarUrl && !activeAvatarUrl) {
-                renderAvatar(resolveRes.avatarUrl);
-              }
-              profileStatus = 'ready';
-              profileResolveErrorCode = null;
-              profileResolveErrorRaw = null;
-              updateProfileCardUI();
-              if (!isJobRunning && currentMode === 'profile') {
-                validateFilterSelection();
-              }
-            }
-          );
+      if (!tab || !tab.url || !isTwitterUrl) {
+        // If user is on a non-X tab (e.g., YouTube/Google) and a job recently completed/errored,
+        // keep showing that completed/error summary instead of wiping it out.
+        if (!hasTerminalBgJob) {
+          setNotOnTwitterState();
         }
       } else {
-        setNotOnProfileState();
+        chrome.tabs.sendMessage(tab.id, { action: 'GET_PAGE_INFO' }, (response) => {
+          // Guard again in case a job started asynchronously
+          if (isJobRunning) return;
+
+          if (chrome.runtime.lastError || !response) {
+            if (!hasTerminalBgJob) {
+              profileStatus = 'reload_tab';
+              updateProfileCardUI();
+              btnDownload.disabled = true;
+            }
+            return;
+          }
+
+          // Check logged-in user avatar extracted from DOM
+          if (response.loggedInAvatarUrl) {
+            renderBackupAvatar(response.loggedInAvatarUrl);
+            chrome.storage.local.set({ cachedMyAvatar: response.loggedInAvatarUrl });
+          }
+
+          if (response.isProfile && response.handle) {
+            const tabHandle = String(response.handle).replace(/^@+/, '').trim();
+            const switchedToNewProfile =
+              hasTerminalBgJob &&
+              hydratedJob.mode === 'profile' &&
+              hydratedJob.targetHandle &&
+              hydratedJob.targetHandle.toLowerCase() !== tabHandle.toLowerCase();
+
+            // If user navigated to a different X profile after a finished job, reset stale state to idle
+            if (switchedToNewProfile) {
+              chrome.runtime.sendMessage({ action: 'RESET_JOB_STATE' }).catch?.(() => {});
+              latestJobState = null;
+              statTotalEl.textContent = '0';
+              statImagesEl.textContent = '0';
+              statVideosEl.textContent = '0';
+              if (statLinksEl) statLinksEl.textContent = '0';
+              progressBarEl.style.width = '0%';
+              previewSection.classList.add('hidden');
+            }
+
+            activeHandle = tabHandle;
+            activeUserId = response.userId || null;
+
+            // Dynamic High-Resolution Avatar
+            if (response.avatarUrl) {
+              renderAvatar(response.avatarUrl);
+            }
+
+            updateDestFolderText();
+
+            if (activeUserId) {
+              profileStatus = 'ready';
+              updateProfileCardUI();
+              if (!isJobRunning && currentMode === 'profile' && (!hasTerminalBgJob || switchedToNewProfile)) {
+                validateFilterSelection();
+              }
+            } else {
+              profileStatus = 'resolving';
+              updateProfileCardUI();
+              if (!isJobRunning && currentMode === 'profile' && (!hasTerminalBgJob || switchedToNewProfile)) {
+                validateFilterSelection();
+              }
+
+              chrome.runtime.sendMessage(
+                { action: 'RESOLVE_PROFILE', handle: activeHandle },
+                (resolveRes) => {
+                  if (isJobRunning) return;
+                  if (chrome.runtime.lastError || !resolveRes || !resolveRes.ok || !resolveRes.userId) {
+                    profileStatus = 'resolve_error';
+                    profileResolveErrorCode = resolveRes?.errorCode || 'RESOLVE_FAILED';
+                    profileResolveErrorRaw =
+                      resolveRes?.error || chrome.runtime.lastError?.message || null;
+                    updateProfileCardUI();
+                    if (!isJobRunning && currentMode === 'profile' && (!hasTerminalBgJob || switchedToNewProfile)) {
+                      validateFilterSelection();
+                    }
+                    return;
+                  }
+
+                  activeUserId = resolveRes.userId;
+                  if (resolveRes.avatarUrl && !activeAvatarUrl) {
+                    renderAvatar(resolveRes.avatarUrl);
+                  }
+                  profileStatus = 'ready';
+                  profileResolveErrorCode = null;
+                  profileResolveErrorRaw = null;
+                  updateProfileCardUI();
+                  if (!isJobRunning && currentMode === 'profile' && (!hasTerminalBgJob || switchedToNewProfile)) {
+                    validateFilterSelection();
+                  }
+                }
+              );
+            }
+          } else if (!hasTerminalBgJob) {
+            setNotOnProfileState();
+          }
+        });
       }
-    });
-  } catch (err) {
-    console.error('[Popup] Error inspecting active tab:', err);
+    } catch (err) {
+      console.error('[Popup] Error inspecting active tab:', err);
+    }
   }
 
   function setNotOnTwitterState() {
@@ -1182,28 +1231,42 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!state) return;
     latestJobState = state;
 
-    const isBackupJob = state.jobType === 'backup';
+    const jobMode = state.mode || state.jobType || 'profile';
+    const isBackupJob = jobMode === 'backup';
     const isSingleDownload = state.downloadMode === 'single';
     const isLinksDownload = state.downloadMode === 'links';
+    const phase = state.phase || state.status || 'idle';
 
     // Determine active running state FIRST so toggle disabled states are always in sync
-    const runningStatuses = new Set(['resolving', 'fetching', 'buffering', 'zipping', 'downloading']);
-    isJobRunning = runningStatuses.has(state.status);
+    const runningPhases = new Set(['running', 'packaging', 'resolving', 'fetching', 'buffering', 'zipping', 'downloading']);
+    isJobRunning =
+      state.status === 'running' ||
+      state.status === 'packaging' ||
+      runningPhases.has(phase);
+
     if (progressPercentageEl) {
       progressPercentageEl.classList.toggle('hidden', !isJobRunning);
     }
 
-    if (isBackupJob && isJobRunning && currentMode !== 'backup') {
-      switchMode('backup');
+    // Lock the popup view to the active job's tab (Profile or Backup) while running or showing a finished background job
+    if (isJobRunning && currentMode !== jobMode) {
+      switchMode(jobMode, true);
     }
 
-    if (state.handle && !activeHandle && !isBackupJob) {
-      activeHandle = state.handle;
+    const stateHandle = state.targetHandle || state.handle || '';
+    const stateUserId = state.targetId || state.userId || '';
+    const stateAvatar = state.targetAvatar || state.avatarUrl || '';
+
+    if (!isBackupJob && stateHandle && (isJobRunning || !activeHandle)) {
+      activeHandle = stateHandle;
+      notOnTwitterBanner.classList.add('hidden');
+      targetHandleEl.textContent = `@${activeHandle}`;
     }
 
-    if (state.userId && !activeUserId && !isBackupJob) {
-      activeUserId = state.userId;
-      if (activeHandle) {
+    if (!isBackupJob && stateUserId && (isJobRunning || !activeUserId)) {
+      activeUserId = stateUserId;
+      targetUserIdEl.textContent = `ID: ${activeUserId}`;
+      if (!isJobRunning && activeHandle) {
         profileStatus = 'ready';
         updateProfileCardUI();
       }
@@ -1214,19 +1277,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateDestFolderText();
 
     // Dynamic Avatar from State
-    if (state.avatarUrl && (!activeAvatarUrl || profileAvatarImg.classList.contains('hidden')) && !isBackupJob) {
-      renderAvatar(state.avatarUrl);
+    if (stateAvatar && !isBackupJob && (isJobRunning || !activeAvatarUrl || profileAvatarImg.classList.contains('hidden'))) {
+      renderAvatar(stateAvatar);
     }
-    if (isBackupJob && state.avatarUrl) {
-      renderBackupAvatar(state.avatarUrl);
+    if (isBackupJob && stateAvatar) {
+      renderBackupAvatar(stateAvatar);
     }
 
-    statTotalEl.textContent = state.totalFound || 0;
-    statImagesEl.textContent = state.totalImages || 0;
-    statVideosEl.textContent = state.totalVideos || 0;
-    if (statLinksEl) statLinksEl.textContent = state.totalLinks || 0;
+    const totalVal = state.totalCount ?? state.totalFound ?? 0;
+    const imgVal = state.imageCount ?? state.totalImages ?? 0;
+    const vidVal = state.videoCount ?? state.totalVideos ?? 0;
+    const linkVal = state.linkCount ?? state.totalLinks ?? 0;
+    const bufferedVal = state.bufferedCount ?? state.totalBuffered ?? 0;
 
-    // Disable filter toggles & limit input while job is actively running
+    statTotalEl.textContent = totalVal;
+    statImagesEl.textContent = imgVal;
+    statVideosEl.textContent = vidVal;
+    if (statLinksEl) statLinksEl.textContent = linkVal;
+
+    // Disable filter toggles, tabs & limit input while job is actively running
+    tabProfile.disabled = isJobRunning;
+    tabBackup.disabled = isJobRunning;
     toggleImages.disabled = isJobRunning;
     toggleVideos.disabled = isJobRunning;
     toggleReposts.disabled = isJobRunning;
@@ -1239,7 +1310,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (likesModeMedia) likesModeMedia.disabled = isJobRunning;
     if (likesModeLinks) likesModeLinks.disabled = isJobRunning;
 
-    switch (state.status) {
+    switch (phase) {
+      case 'running':
       case 'resolving':
       case 'fetching':
         spinnerIcon.classList.remove('hidden');
@@ -1249,12 +1321,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         statusBadgeEl.textContent = isBackupJob ? t('statusScanningBackup') : t('statusScanningApi');
         statusBadgeEl.className = 'status-badge badge-active';
         progressBarEl.classList.add('animated-stripes');
-        progressBarEl.style.width = '25%';
+        progressBarEl.style.width = `${state.progressPercent || 20}%`;
         progressPercentageEl.textContent = t('statusScanningShort');
         if (currentLang === 'ar') {
           statusMessageEl.textContent = isLinksDownload
-            ? `جاري استخراج الروابط... (${state.totalLinks || 0} رابط)`
-            : `جاري فحص الوسائط... (${state.totalFound || 0})`;
+            ? `جاري استخراج الروابط... (${linkVal} رابط)`
+            : `جاري فحص الوسائط... (${totalVal})`;
         } else {
           statusMessageEl.textContent = state.logMessage || 'Scanning...';
         }
@@ -1269,20 +1341,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         statusBadgeEl.className = 'status-badge badge-active';
         progressBarEl.classList.add('animated-stripes');
 
-        if (state.totalFound > 0) {
-          const bufPct = Math.min(
-            90,
-            Math.round((state.totalBuffered / Math.max(state.totalFound, 1)) * 90)
-          );
+        if (totalVal > 0) {
+          const bufPct = state.progressPercent || Math.min(85, Math.round((bufferedVal / Math.max(totalVal, 1)) * 85));
           progressBarEl.style.width = `${Math.max(15, bufPct)}%`;
           progressPercentageEl.textContent = `${bufPct}%`;
         }
         statusMessageEl.textContent =
           currentLang === 'ar'
-            ? `جاري تخزين الوسائط في الذاكرة: ${state.totalBuffered || 0}/${state.totalFound || 0}...`
+            ? `جاري تخزين الوسائط في الذاكرة: ${bufferedVal}/${totalVal}...`
             : state.logMessage || 'Buffering media...';
         break;
 
+      case 'packaging':
       case 'zipping':
         spinnerIcon.classList.remove('hidden');
         btnDownload.classList.add('hidden');
@@ -1291,9 +1361,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         statusBadgeEl.textContent = t('statusZipping');
         statusBadgeEl.className = 'status-badge badge-active';
 
-        const zipPct = state.zipProgress || 50;
+        const zipPct = state.progressPercent || state.zipProgress || 85;
         progressBarEl.classList.add('animated-stripes');
-        progressBarEl.style.width = `${Math.min(100, Math.max(30, zipPct))}%`;
+        progressBarEl.style.width = `${Math.min(99, Math.max(30, zipPct))}%`;
         progressPercentageEl.textContent = `${zipPct}%`;
         statusMessageEl.textContent =
           currentLang === 'ar'
@@ -1309,12 +1379,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         statusBadgeEl.textContent = t('statusDownloading');
         statusBadgeEl.className = 'status-badge badge-active';
         progressBarEl.classList.add('animated-stripes');
-        progressBarEl.style.width = '85%';
-        progressPercentageEl.textContent = '85%';
+        progressBarEl.style.width = `${state.progressPercent || 95}%`;
+        progressPercentageEl.textContent = `${state.progressPercent || 95}%`;
         statusMessageEl.textContent =
           currentLang === 'ar'
             ? `جاري تحميل الملف مباشرة: ${state.outputFilename || ''}...`
-            : state.logMessage || 'Downloading direct file...';
+            : state.logMessage || 'Downloading file...';
         break;
 
       case 'completed':
@@ -1332,7 +1402,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         progressBarEl.classList.remove('animated-stripes');
 
-        if (state.errorCode === 'NO_MEDIA' || (state.totalFound === 0 && (state.totalLinks || 0) === 0 && !state.outputFilename)) {
+        if (state.errorCode === 'NO_MEDIA' || (totalVal === 0 && linkVal === 0 && !state.outputFilename)) {
           statusBadgeEl.textContent = t('statusNoMedia');
           statusBadgeEl.className = 'status-badge badge-idle';
           progressBarEl.style.width = '100%';
@@ -1346,8 +1416,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (isLinksDownload) {
             statusMessageEl.textContent =
               currentLang === 'ar'
-                ? `اكتمل! تم استخراج ${state.totalLinks || 0} رابط في ${state.outputFilename || ''}`
-                : state.logMessage || `Done! Exported ${state.totalLinks || 0} links to '${state.outputFilename || ''}'.`;
+                ? `اكتمل! تم استخراج ${linkVal} رابط في ${state.outputFilename || ''}`
+                : state.logMessage || `Done! Exported ${linkVal} links to '${state.outputFilename || ''}'.`;
           } else if (isSingleDownload) {
             statusMessageEl.textContent =
               currentLang === 'ar'
@@ -1356,10 +1426,31 @@ document.addEventListener('DOMContentLoaded', async () => {
           } else {
             statusMessageEl.textContent =
               currentLang === 'ar'
-                ? `اكتمل! تم تجهيز ${state.totalBuffered || state.totalFound || 0} ملف في ملف ZIP موحد`
+                ? `اكتمل! تم تجهيز ${bufferedVal || totalVal} ملف في ملف ZIP موحد`
                 : state.logMessage || 'Complete!';
           }
         }
+        break;
+
+      case 'cancelled':
+        spinnerIcon.classList.add('hidden');
+        btnCancel.classList.add('hidden');
+        if (currentMode === 'backup') {
+          btnStartBackup.classList.remove('hidden');
+          btnDownload.classList.add('hidden');
+          validateBackupSelection();
+        } else {
+          btnDownload.classList.remove('hidden');
+          btnStartBackup.classList.add('hidden');
+          updateProfileCardUI();
+          validateFilterSelection();
+        }
+        statusBadgeEl.textContent = t('statusCancelled');
+        statusBadgeEl.className = 'status-badge badge-idle';
+        progressBarEl.classList.remove('animated-stripes');
+        progressBarEl.style.width = '0%';
+        progressPercentageEl.textContent = '0%';
+        statusMessageEl.textContent = t('statusCancelled');
         break;
 
       case 'error':
@@ -1406,18 +1497,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // Render Recent Thumbnails
-    if (state.recentThumbnails && state.recentThumbnails.length > 0) {
+    const previews = state.bufferedPreviewUrls || state.recentThumbnails || [];
+    if (previews.length > 0) {
       previewSection.classList.remove('hidden');
-      previewCountEl.textContent = `${state.recentThumbnails.length} ${t('itemsCountSuffix')}`;
+      previewCountEl.textContent = `${previews.length} ${t('itemsCountSuffix')}`;
 
       const currentIds = Array.from(thumbnailGrid.querySelectorAll('.thumb-item')).map(
         (el) => el.dataset.id
       );
-      const newIds = state.recentThumbnails.map((t) => t.id);
+      const newIds = previews.map((t) => t.id);
 
       if (JSON.stringify(currentIds) !== JSON.stringify(newIds)) {
         thumbnailGrid.innerHTML = '';
-        state.recentThumbnails.forEach((item) => {
+        previews.forEach((item) => {
           const thumbDiv = document.createElement('div');
           thumbDiv.className = 'thumb-item';
           thumbDiv.dataset.id = item.id;
@@ -1443,10 +1535,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // 4. Live Message Listener
+  // 4. Live Progress Listener from Background Service Worker
   chrome.runtime.onMessage.addListener((message) => {
-    if (message.action === 'JOB_STATE_UPDATE' && message.state) {
-      applyJobState(message.state);
+    if ((message.action === 'JOB_PROGRESS' || message.action === 'JOB_STATE_UPDATE') && (message.activeJob || message.state)) {
+      applyJobState(message.activeJob || message.state);
     }
   });
 
