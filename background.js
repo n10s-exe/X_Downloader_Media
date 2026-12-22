@@ -1067,111 +1067,129 @@ async function triggerDirectFileDownload(mediaItem, filename) {
 }
 
 /**
- * Downloads a UTF-8 plain text file directly via Blob URL / Offscreen / Data URL fallback (no JSZip).
+ * Ensures the offscreen document (offscreen.html) is open for Blob URL creation.
+ */
+async function ensureOffscreenDocument(justification = 'Create validated Blob URLs for downloads') {
+  if (!chrome.offscreen) return false;
+  try {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT']
+    }).catch(() => []);
+    if (existing.length > 0) return true;
+
+    await chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['BLOBS'],
+      justification
+    });
+    return true;
+  } catch (err) {
+    // Handle race where another call already created the document
+    if (String(err?.message || '').includes('Only a single offscreen document')) {
+      return true;
+    }
+    console.warn('[TwitterDownloader] Failed to create offscreen document:', err);
+    return false;
+  }
+}
+
+/**
+ * Initiates a chrome.downloads.download for a Blob URL and registers its downloadId
+ * so the Blob URL (and offscreen document) are ONLY cleaned up after chrome.downloads.onChanged
+ * reports 'complete' or 'interrupted' (with a safe 120s fallback timeout).
+ */
+async function downloadBlobUrlSafely(blobUrl, filename, isOffscreen) {
+  currentDownloadFilename = filename;
+
+  return new Promise((resolve, reject) => {
+    chrome.downloads.download(
+      {
+        url: blobUrl,
+        filename: filename,
+        conflictAction: 'uniquify',
+        saveAs: true
+      },
+      (downloadId) => {
+        if (chrome.runtime.lastError || typeof downloadId !== 'number') {
+          const errMsg = chrome.runtime.lastError?.message || 'Download failed to start.';
+          currentDownloadFilename = null;
+          // Immediately revoke leaked Blob URL on start failure
+          if (isOffscreen) {
+            chrome.runtime.sendMessage({
+              target: 'offscreen',
+              action: 'REVOKE_BLOB_URL',
+              blobUrl
+            }).catch(() => {});
+            setTimeout(() => closeOffscreenIfIdle(), 300);
+          } else {
+            try { URL.revokeObjectURL(blobUrl); } catch (e) {}
+          }
+          reject(new Error(errMsg));
+          return;
+        }
+
+        currentDownloadId = downloadId;
+        // Safe fallback timer (120s) — primary cleanup happens in chrome.downloads.onChanged
+        const safetyTimer = setTimeout(() => {
+          cleanupBlobDownload(downloadId);
+        }, 120000);
+
+        activeBlobDownloads.set(downloadId, {
+          blobUrl,
+          isOffscreen,
+          timer: safetyTimer
+        });
+
+        resolve(downloadId);
+      }
+    );
+  });
+}
+
+/**
+ * Downloads a UTF-8 plain text file directly via validated Offscreen/SW Blob URL (no JSZip).
+ * Blob URL revocation waits for chrome.downloads.onChanged ('complete' / 'interrupted').
  */
 async function triggerTextFileDownload(textContent, filename) {
   const finalFilename = filename || 'My_Account_Links.txt';
-  currentDownloadFilename = finalFilename;
-
-  // METHOD 1: Direct Service Worker Blob URL (Chrome 116+)
-  let directBlobSuccess = false;
-  try {
-    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      const txtBlob = new Blob([textContent], { type: 'text/plain;charset=utf-8' });
-      const txtBlobUrl = URL.createObjectURL(txtBlob);
-
-      try {
-        await new Promise((resolve, reject) => {
-          chrome.downloads.download(
-            {
-              url: txtBlobUrl,
-              filename: finalFilename,
-              conflictAction: 'uniquify',
-              saveAs: true
-            },
-            (downloadId) => {
-              if (chrome.runtime.lastError) {
-                reject(new Error(chrome.runtime.lastError.message));
-              } else {
-                currentDownloadId = downloadId;
-                directBlobSuccess = true;
-                const safetyTimer = setTimeout(() => {
-                  cleanupBlobDownload(downloadId);
-                }, 60000);
-                activeBlobDownloads.set(downloadId, {
-                  blobUrl: txtBlobUrl,
-                  isOffscreen: false,
-                  timer: safetyTimer
-                });
-                resolve(downloadId);
-              }
-            }
-          );
-        });
-      } catch (downloadErr) {
-        try { URL.revokeObjectURL(txtBlobUrl); } catch (e) {}
-        throw downloadErr;
-      }
-    }
-  } catch (err) {
-    console.debug('[TwitterDownloader] Direct text blob URL unavailable, trying offscreen:', err);
+  const content = String(textContent || '');
+  if (content.length === 0) {
+    throw createTypedError('Export text content is empty (0 bytes).', 'BUFFER_FAILED');
   }
 
-  if (directBlobSuccess) return;
-
-  // METHOD 2: Offscreen Document
-  let offscreenSuccess = false;
-  if (chrome.offscreen) {
+  // METHOD 1: Offscreen Document creates Blob URL, Service Worker downloads & tracks completion
+  if (await ensureOffscreenDocument('Create Blob URL for plain text links export')) {
     try {
-      const existing = await chrome.runtime.getContexts({
-        contextTypes: ['OFFSCREEN_DOCUMENT']
-      }).catch(() => []);
-
-      if (existing.length === 0) {
-        await chrome.offscreen.createDocument({
-          url: 'offscreen.html',
-          reasons: ['BLOBS'],
-          justification: 'Create Blob URL for plain text links export'
-        }).catch(() => {});
-      }
-
       const res = await chrome.runtime.sendMessage({
         target: 'offscreen',
-        action: 'DOWNLOAD_TEXT',
-        textContent: textContent,
-        filename: finalFilename
+        action: 'CREATE_TEXT_BLOB',
+        textContent: content
       });
 
-      if (res && res.ok) {
-        offscreenSuccess = true;
-        if (typeof res.downloadId === 'number') {
-          currentDownloadId = res.downloadId;
-          const safetyTimer = setTimeout(() => {
-            cleanupBlobDownload(res.downloadId);
-          }, 60000);
-          activeBlobDownloads.set(res.downloadId, {
-            blobUrl: res.blobUrl || null,
-            isOffscreen: true,
-            timer: safetyTimer
-          });
-        } else {
-          setTimeout(() => {
-            closeOffscreenIfIdle();
-          }, 16000);
-        }
-      } else {
-        await closeOffscreenIfIdle();
+      if (res && res.ok && res.blobUrl && res.size > 0) {
+        await downloadBlobUrlSafely(res.blobUrl, finalFilename, true);
+        return;
       }
     } catch (e) {
-      console.warn('[TwitterDownloader] Offscreen text download failed, using Data URL fallback:', e);
+      console.warn('[TwitterDownloader] Offscreen text Blob failed, trying fallback:', e);
       await closeOffscreenIfIdle();
     }
   }
 
-  if (offscreenSuccess) return;
+  // METHOD 2: Direct Service Worker Blob URL (if available)
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const txtBlob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    if (txtBlob.size === 0) {
+      throw createTypedError('Generated text Blob is empty (0 bytes).', 'BUFFER_FAILED');
+    }
+    const txtBlobUrl = URL.createObjectURL(txtBlob);
+    await downloadBlobUrlSafely(txtBlobUrl, finalFilename, false);
+    return;
+  }
 
   // METHOD 3: UTF-8 Data URL fallback
-  const dataUrl = `data:text/plain;charset=utf-8,${encodeURIComponent(textContent)}`;
+  currentDownloadFilename = finalFilename;
+  const dataUrl = `data:text/plain;charset=utf-8,${encodeURIComponent(content)}`;
   await new Promise((resolve, reject) => {
     chrome.downloads.download(
       {
@@ -1194,132 +1212,114 @@ async function triggerTextFileDownload(textContent, filename) {
 }
 
 /**
- * Triggers ZIP download using dynamic file naming and leak-free Blob/offscreen cleanup.
+ * Fetches media & builds a validated ZIP archive directly inside offscreen.js
+ * (never passing binary ArrayBuffers through chrome.runtime.sendMessage),
+ * then triggers chrome.downloads.download from the service worker and tracks
+ * completion via chrome.downloads.onChanged before revoking the Blob URL.
  */
-async function triggerZipDownload(zipUint8Array, zipFilename, twitterHandle) {
-  const cleanTwitterHandle = String(
-    twitterHandle || jobState.handle || jobState.twitterHandle || 'Twitter'
-  )
-    .trim()
-    .replace(/^@+/, '')
-    .replace(/[^a-zA-Z0-9_]/g, '') || 'Twitter';
+async function buildAndDownloadZip(mediaList, textFiles, zipFilename, cleanHandle) {
+  const finalFilename = zipFilename || `${cleanHandle || 'Twitter'}_Media.zip`;
 
-  const finalFilename = zipFilename || `${cleanTwitterHandle}_Media.zip`;
-  currentDownloadFilename = finalFilename;
+  // PRIMARY: Offscreen Document fetches binary ArrayBuffers, builds ZIP, validates size > 22
+  if (await ensureOffscreenDocument('Fetch media binaries and create validated ZIP Blob URL')) {
+    const serializableMedia = (mediaList || []).map((m) => ({
+      id: m.id,
+      originalUrl: m.originalUrl,
+      thumbnailUrl: m.thumbnailUrl,
+      filename: m.filename,
+      type: m.type
+    }));
 
-  // METHOD 1: Direct Service Worker Blob URL (Chrome 116+)
-  let directBlobSuccess = false;
-  try {
-    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      const zipBlob = new Blob([zipUint8Array], { type: 'application/zip' });
-      const zipBlobUrl = URL.createObjectURL(zipBlob);
+    const res = await chrome.runtime.sendMessage({
+      target: 'offscreen',
+      action: 'BUILD_AND_CREATE_ZIP_BLOB',
+      mediaItems: serializableMedia,
+      textFiles: textFiles || []
+    });
 
-      try {
-        await new Promise((resolve, reject) => {
-          chrome.downloads.download(
-            {
-              url: zipBlobUrl,
-              filename: finalFilename,
-              conflictAction: 'uniquify',
-              saveAs: true
-            },
-            (downloadId) => {
-              if (chrome.runtime.lastError) {
-                reject(new Error(chrome.runtime.lastError.message));
-              } else {
-                currentDownloadId = downloadId;
-                directBlobSuccess = true;
-                const safetyTimer = setTimeout(() => {
-                  cleanupBlobDownload(downloadId);
-                }, 60000);
-                activeBlobDownloads.set(downloadId, {
-                  blobUrl: zipBlobUrl,
-                  isOffscreen: false,
-                  timer: safetyTimer
-                });
-                resolve(downloadId);
-              }
-            }
-          );
-        });
-      } catch (downloadErr) {
-        // Immediately revoke Blob URL if download call failed
-        try { URL.revokeObjectURL(zipBlobUrl); } catch (e) {}
-        throw downloadErr;
-      }
-    }
-  } catch (err) {
-    console.debug('[TwitterDownloader] Service worker direct blob URL not available, trying offscreen:', err);
-  }
-
-  if (directBlobSuccess) return;
-
-  // METHOD 2: Offscreen Document with Transferable ArrayBuffer
-  let offscreenSuccess = false;
-  if (chrome.offscreen) {
-    try {
-      const existing = await chrome.runtime.getContexts({
-        contextTypes: ['OFFSCREEN_DOCUMENT']
-      }).catch(() => []);
-
-      if (existing.length === 0) {
-        await chrome.offscreen.createDocument({
-          url: 'offscreen.html',
-          reasons: ['BLOBS'],
-          justification: 'Create Blob URL for single ZIP archive download'
-        }).catch(() => {});
-      }
-
-      // Transfer raw ArrayBuffer efficiently (avoids Array.from RAM exhaustion)
-      const res = await chrome.runtime.sendMessage({
-        target: 'offscreen',
-        action: 'DOWNLOAD_ZIP',
-        zipBuffer: zipUint8Array.buffer,
-        twitterHandle: cleanTwitterHandle,
-        filename: finalFilename
-      });
-
-      if (res && res.ok) {
-        offscreenSuccess = true;
-        if (typeof res.downloadId === 'number') {
-          currentDownloadId = res.downloadId;
-          const safetyTimer = setTimeout(() => {
-            cleanupBlobDownload(res.downloadId);
-          }, 60000);
-          activeBlobDownloads.set(res.downloadId, {
-            blobUrl: res.blobUrl || null,
-            isOffscreen: true,
-            timer: safetyTimer
-          });
-        } else {
-          // Anchor fallback used inside offscreen; close offscreen doc after anchor cleanup completes
-          setTimeout(() => {
-            closeOffscreenIfIdle();
-          }, 16000);
-        }
-      } else {
-        await closeOffscreenIfIdle();
-      }
-    } catch (e) {
-      console.warn('[TwitterDownloader] Offscreen download failed, using Data URL fallback:', e);
+    if (res?.aborted || abortRequested) {
       await closeOffscreenIfIdle();
+      return { aborted: true };
+    }
+
+    if (!res || !res.ok || !res.blobUrl || !(res.size > 22)) {
+      await closeOffscreenIfIdle();
+      throw createTypedError(
+        res?.error || 'Generated ZIP archive was empty (0 bytes). Aborted download.',
+        res?.errorCode || 'BUFFER_FAILED'
+      );
+    }
+
+    if (typeof res.bufferedCount === 'number') {
+      jobState.totalBuffered = res.bufferedCount;
+    }
+
+    broadcastState(`Downloading ${finalFilename}...`);
+    await downloadBlobUrlSafely(res.blobUrl, finalFilename, true);
+    return { aborted: false, size: res.size };
+  }
+
+  // FALLBACK (only if chrome.offscreen API is unavailable): build in Service Worker
+  let zip = new JSZip();
+  let zipBytes = null;
+  try {
+    if (mediaList && mediaList.length > 0) {
+      jobState.status = 'buffering';
+      await bufferAllMediaIntoZip(mediaList, zip);
+      if (abortRequested) return { aborted: true };
+    }
+
+    for (const tf of textFiles || []) {
+      if (tf && tf.filename && typeof tf.content === 'string' && tf.content.length > 0) {
+        zip.file(tf.filename, tf.content);
+      }
+    }
+
+    if (zip.length === 0) {
+      throw createTypedError(
+        'Failed to download media files. Check your network connection and try again.',
+        'BUFFER_FAILED'
+      );
+    }
+
+    jobState.status = 'zipping';
+    zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
+      jobState.zipProgress = progress.percent;
+      broadcastState(`Compressing ZIP: ${progress.percent}% (${progress.currentIndex}/${progress.total})`);
+    });
+  } finally {
+    if (zip) {
+      zip.clear();
+      zip = null;
     }
   }
 
-  if (offscreenSuccess) return;
+  if (!zipBytes || zipBytes.byteLength <= 22) {
+    throw createTypedError('Generated ZIP archive is empty (0 bytes). Aborted download.', 'BUFFER_FAILED');
+  }
 
-  // METHOD 3: Fallback Base64 Data URL with explicit filename
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const zipBlob = new Blob([zipBytes], { type: 'application/zip' });
+    zipBytes = null;
+    if (zipBlob.size <= 22) {
+      throw createTypedError('Generated ZIP Blob is empty (0 bytes). Aborted download.', 'BUFFER_FAILED');
+    }
+    const zipBlobUrl = URL.createObjectURL(zipBlob);
+    await downloadBlobUrlSafely(zipBlobUrl, finalFilename, false);
+    return { aborted: false, size: zipBlob.size };
+  }
+
+  // Last-resort Base64 Data URL
   let binary = '';
-  const len = zipUint8Array.byteLength;
+  const len = zipBytes.byteLength;
   const chunkSize = 0x8000;
   for (let i = 0; i < len; i += chunkSize) {
-    binary += String.fromCharCode.apply(
-      null,
-      zipUint8Array.subarray(i, Math.min(i + chunkSize, len))
-    );
+    binary += String.fromCharCode.apply(null, zipBytes.subarray(i, Math.min(i + chunkSize, len)));
   }
   const dataUrl = `data:application/zip;base64,${btoa(binary)}`;
+  zipBytes = null;
 
+  currentDownloadFilename = finalFilename;
   await new Promise((resolve, reject) => {
     chrome.downloads.download(
       {
@@ -1330,6 +1330,7 @@ async function triggerZipDownload(zipUint8Array, zipFilename, twitterHandle) {
       },
       (id) => {
         if (chrome.runtime.lastError) {
+          currentDownloadFilename = null;
           reject(new Error(chrome.runtime.lastError.message));
         } else {
           currentDownloadId = id;
@@ -1338,6 +1339,8 @@ async function triggerZipDownload(zipUint8Array, zipFilename, twitterHandle) {
       }
     );
   });
+
+  return { aborted: false, size: len };
 }
 
 /**
@@ -1570,53 +1573,19 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
       return;
     }
 
-    // STEP 2: Buffer ALL media files into single JSZip instance (2+ items)
+    // STEP 2: Fetch, validate, and package all media directly inside offscreen.js (2+ items)
     jobState.downloadMode = 'zip';
-    let zip = new JSZip();
-    let zipBytes = null;
-    try {
-      jobState.status = 'buffering';
-      broadcastState(`Buffering all ${allMedia.length} media files into RAM...`);
-
-      await bufferAllMediaIntoZip(allMedia, zip);
-
-      if (abortRequested) {
-        jobState.status = 'idle';
-        broadcastState('Job cancelled.');
-        return;
-      }
-
-      if (jobState.totalBuffered === 0) {
-        throw createTypedError(
-          'Failed to download media files. Check your network connection and try again.',
-          'BUFFER_FAILED'
-        );
-      }
-
-      // STEP 3: Generate single final ZIP file
-      jobState.status = 'zipping';
-      broadcastState('Zipping all media into final archive...');
-
-      zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
-        jobState.zipProgress = progress.percent;
-        broadcastState(
-          `Compressing ZIP: ${progress.percent}% (${progress.currentIndex}/${progress.total})`
-        );
-      });
-    } finally {
-      if (zip) {
-        zip.clear();
-        zip = null;
-      }
-    }
-
-    // STEP 4: Trigger ONE single download dynamically named [twitterHandle]_Media.zip
     const zipFilename = `${cleanTwitterHandle}_Media.zip`;
     jobState.outputFilename = zipFilename;
+    jobState.status = 'buffering';
+    broadcastState(`Buffering ${allMedia.length} media files...`);
 
-    broadcastState(`Downloading ${zipFilename}...`);
-    await triggerZipDownload(zipBytes, zipFilename, cleanTwitterHandle);
-    zipBytes = null; // Release reference for GC
+    const zipResult = await buildAndDownloadZip(allMedia, [], zipFilename, cleanTwitterHandle);
+    if (zipResult.aborted || abortRequested) {
+      jobState.status = 'idle';
+      broadcastState('Job cancelled.');
+      return;
+    }
 
     jobState.status = 'completed';
     broadcastState(
@@ -2028,52 +1997,12 @@ async function startBackupJob(userOptions) {
 
     // ==================== PACKAGING RULE 4 & 5: ZIP (MIXED MODE OR 2+ MEDIA) ====================
     jobState.downloadMode = 'zip';
-    let zip = new JSZip();
-    let zipBytes = null;
-    try {
-      if (allMedia.length > 0) {
-        jobState.status = 'buffering';
-        broadcastState(`Buffering ${allMedia.length} backup media files into RAM...`);
-
-        await bufferAllMediaIntoZip(allMedia, zip);
-
-        if (abortRequested) {
-          jobState.status = 'idle';
-          broadcastState('Backup cancelled.');
-          return;
-        }
-      }
-
-      // Add .txt link files in Mixed Mode
-      if (bmLinksMode && bookmarkLinks.length > 0) {
-        zip.file('bookmarks_links.txt', bookmarkLinks.join('\n') + '\n');
-      }
-      if (lkLinksMode && likeLinks.length > 0) {
-        zip.file('likes_links.txt', likeLinks.join('\n') + '\n');
-      }
-
-      if (zip.length === 0) {
-        throw createTypedError(
-          'Failed to download backup media files. Check your network connection and try again.',
-          'BUFFER_FAILED'
-        );
-      }
-
-      // Generate single final ZIP file
-      jobState.status = 'zipping';
-      broadcastState('Zipping backup into final archive...');
-
-      zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
-        jobState.zipProgress = progress.percent;
-        broadcastState(
-          `Compressing Backup ZIP: ${progress.percent}% (${progress.currentIndex}/${progress.total})`
-        );
-      });
-    } finally {
-      if (zip) {
-        zip.clear();
-        zip = null;
-      }
+    const textFiles = [];
+    if (bmLinksMode && bookmarkLinks.length > 0) {
+      textFiles.push({ filename: 'bookmarks_links.txt', content: bookmarkLinks.join('\n') + '\n' });
+    }
+    if (lkLinksMode && likeLinks.length > 0) {
+      textFiles.push({ filename: 'likes_links.txt', content: likeLinks.join('\n') + '\n' });
     }
 
     const cleanHandle = String(jobState.handle || 'My_Account')
@@ -2086,10 +2015,19 @@ async function startBackupJob(userOptions) {
           : 'My_Account_Backup.zip');
     jobState.backupFilename = backupFilename;
     jobState.outputFilename = backupFilename;
+    jobState.status = allMedia.length > 0 ? 'buffering' : 'zipping';
+    broadcastState(
+      allMedia.length > 0
+        ? `Buffering ${allMedia.length} backup media files...`
+        : 'Packaging backup archive...'
+    );
 
-    broadcastState(`Downloading ${backupFilename}...`);
-    await triggerZipDownload(zipBytes, backupFilename, cleanHandle);
-    zipBytes = null; // Release reference for GC
+    const zipResult = await buildAndDownloadZip(allMedia, textFiles, backupFilename, cleanHandle);
+    if (zipResult.aborted || abortRequested) {
+      jobState.status = 'idle';
+      broadcastState('Backup cancelled.');
+      return;
+    }
 
     jobState.status = 'completed';
     const summaryParts = [];
@@ -2204,8 +2142,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: true });
     return true;
   }
+  if (message.action === 'OFFSCREEN_BUFFER_PROGRESS') {
+    jobState.status = 'buffering';
+    jobState.totalBuffered = message.bufferedCount || jobState.totalBuffered;
+    const item = message.item;
+    if (item && item.thumbnailUrl && !jobState.recentThumbnails.some((t) => t.id === item.id)) {
+      jobState.recentThumbnails.unshift({
+        id: item.id,
+        url: item.thumbnailUrl,
+        filename: item.filename,
+        type: item.type
+      });
+      if (jobState.recentThumbnails.length > 8) jobState.recentThumbnails.pop();
+    }
+    const total = message.totalMedia || jobState.totalFound || 1;
+    const pct = Math.round((jobState.totalBuffered / total) * 100);
+    broadcastState(`Buffering media: ${jobState.totalBuffered}/${total} (${pct}%)...`);
+    sendResponse({ ok: true });
+    return true;
+  }
+  if (message.action === 'OFFSCREEN_ZIP_PROGRESS') {
+    jobState.status = 'zipping';
+    jobState.zipProgress = message.percent || 0;
+    broadcastState(`Compressing ZIP: ${jobState.zipProgress}% (${message.currentIndex}/${message.total})`);
+    sendResponse({ ok: true });
+    return true;
+  }
   if (message.action === 'CANCEL_JOB') {
     abortRequested = true;
+    chrome.runtime.sendMessage({ target: 'offscreen', action: 'ABORT_OFFSCREEN_JOB' }).catch(() => {});
     jobState.status = 'idle';
     broadcastState('Job cancelled');
     sendResponse({ ok: true });
