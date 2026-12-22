@@ -23,22 +23,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.action === 'DOWNLOAD_ZIP') {
+  if (message.action === 'DOWNLOAD_ZIP' || message.action === 'DOWNLOAD_TEXT') {
     let blobUrl = null;
     try {
-      const rawBuffer = message.zipBuffer || message.zipData;
-      if (!rawBuffer) {
-        sendResponse({ ok: false, error: 'Empty ZIP buffer received.' });
-        return true;
+      const isText = message.action === 'DOWNLOAD_TEXT';
+      let blob;
+      if (isText) {
+        blob = new Blob([String(message.textContent || '')], { type: 'text/plain;charset=utf-8' });
+      } else {
+        const rawBuffer = message.zipBuffer || message.zipData;
+        if (!rawBuffer) {
+          sendResponse({ ok: false, error: 'Empty ZIP buffer received.' });
+          return true;
+        }
+        const uint8Array = rawBuffer instanceof Uint8Array ? rawBuffer : new Uint8Array(rawBuffer);
+        blob = new Blob([uint8Array], { type: 'application/zip' });
       }
-
-      const uint8Array = rawBuffer instanceof Uint8Array ? rawBuffer : new Uint8Array(rawBuffer);
-      const blob = new Blob([uint8Array], { type: 'application/zip' });
       blobUrl = URL.createObjectURL(blob);
 
       const downloadFilename =
         message.filename ||
-        `${String(message.twitterHandle || 'Twitter').replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '') || 'Twitter'}_Media.zip`;
+        (isText
+          ? 'My_Account_Links.txt'
+          : `${String(message.twitterHandle || 'Twitter').replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '') || 'Twitter'}_Media.zip`);
 
       // Safety cleanup timer in case download completion signal is missed
       const cleanupTimer = setTimeout(() => {

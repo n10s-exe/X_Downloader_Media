@@ -107,6 +107,7 @@ let jobState = {
   totalFound: 0,
   totalImages: 0,
   totalVideos: 0,
+  totalLinks: 0,
   totalBuffered: 0,
   zipProgress: 0,
   pagesFetched: 0,
@@ -691,15 +692,54 @@ function extractMediaFromTweet(tweet, isRepost = false, options = {}) {
 }
 
 /**
- * Deep recursive walker to extract media from tweets AND reposted tweets.
+ * Extracts a clean canonical X post URL for a tweet (including text-only tweets).
  */
-function parseUserMediaResponse(json, options) {
+function extractTweetCanonicalUrl(tweet) {
+  if (!tweet || typeof tweet !== 'object') return null;
+  const tweetId = tweet.rest_id || tweet.legacy?.id_str;
+  if (!tweetId || !/^\d+$/.test(String(tweetId))) return null;
+
+  const userResult = tweet.core?.user_results?.result;
+  const rawScreenName =
+    userResult?.legacy?.screen_name ||
+    userResult?.core?.screen_name ||
+    tweet.user?.screen_name ||
+    null;
+
+  const cleanScreenName = rawScreenName
+    ? String(rawScreenName).replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '')
+    : '';
+
+  return cleanScreenName
+    ? `https://x.com/${cleanScreenName}/status/${tweetId}`
+    : `https://x.com/i/status/${tweetId}`;
+}
+
+/**
+ * Deep recursive walker to extract media AND/OR canonical tweet links from timeline responses.
+ */
+function parseUserMediaResponse(json, options = {}) {
   const mediaItems = [];
+  const tweetLinks = [];
+  const seenLinkIds = new Set();
+  const extractMedia = options.extractMedia !== false;
+  const extractLinks = options.extractLinks === true;
   let nextCursor = null;
 
-  if (!json || typeof json !== 'object') return { mediaItems, nextCursor };
+  if (!json || typeof json !== 'object') return { mediaItems, tweetLinks, nextCursor };
 
-  function walk(node) {
+  function collectLink(tweetObj) {
+    if (!extractLinks || !tweetObj) return;
+    const tid = tweetObj.rest_id || tweetObj.legacy?.id_str;
+    if (!tid || seenLinkIds.has(String(tid))) return;
+    const url = extractTweetCanonicalUrl(tweetObj);
+    if (url) {
+      seenLinkIds.add(String(tid));
+      tweetLinks.push(url);
+    }
+  }
+
+  function walk(node, insideQuoted = false) {
     if (!node || typeof node !== 'object') return;
 
     // Check for Bottom cursor
@@ -719,22 +759,26 @@ function parseUserMediaResponse(json, options) {
           ? tweetResult.tweet
           : tweetResult;
 
-        if (tweet && tweet.legacy) {
-          if (tweet.legacy.retweeted_status_result) {
-            if (options.includeReposts !== false) {
-              const rtResult = tweet.legacy.retweeted_status_result.result;
-              const originalTweet = rtResult?.__typename === 'TweetWithVisibilityResults'
-                ? rtResult.tweet
-                : rtResult;
+        if (tweet) {
+          if (!insideQuoted) collectLink(tweet);
 
-              if (originalTweet) {
-                const rtMedia = extractMediaFromTweet(originalTweet, true, options);
-                for (const m of rtMedia) mediaItems.push(m);
+          if (extractMedia && tweet.legacy) {
+            if (tweet.legacy.retweeted_status_result) {
+              if (options.includeReposts !== false) {
+                const rtResult = tweet.legacy.retweeted_status_result.result;
+                const originalTweet = rtResult?.__typename === 'TweetWithVisibilityResults'
+                  ? rtResult.tweet
+                  : rtResult;
+
+                if (originalTweet) {
+                  const rtMedia = extractMediaFromTweet(originalTweet, true, options);
+                  for (const m of rtMedia) mediaItems.push(m);
+                }
               }
+            } else {
+              const directMedia = extractMediaFromTweet(tweet, false, options);
+              for (const m of directMedia) mediaItems.push(m);
             }
-          } else {
-            const directMedia = extractMediaFromTweet(tweet, false, options);
-            for (const m of directMedia) mediaItems.push(m);
           }
         }
       }
@@ -742,33 +786,40 @@ function parseUserMediaResponse(json, options) {
 
     // Direct Tweet node
     if (node.__typename === 'Tweet' && node.legacy) {
-      if (node.legacy.retweeted_status_result) {
-        if (options.includeReposts !== false) {
-          const rtResult = node.legacy.retweeted_status_result.result;
-          const originalTweet = rtResult?.__typename === 'TweetWithVisibilityResults'
-            ? rtResult.tweet
-            : rtResult;
+      if (!insideQuoted) collectLink(node);
 
-          if (originalTweet) {
-            const rtMedia = extractMediaFromTweet(originalTweet, true, options);
-            for (const m of rtMedia) mediaItems.push(m);
+      if (extractMedia) {
+        if (node.legacy.retweeted_status_result) {
+          if (options.includeReposts !== false) {
+            const rtResult = node.legacy.retweeted_status_result.result;
+            const originalTweet = rtResult?.__typename === 'TweetWithVisibilityResults'
+              ? rtResult.tweet
+              : rtResult;
+
+            if (originalTweet) {
+              const rtMedia = extractMediaFromTweet(originalTweet, true, options);
+              for (const m of rtMedia) mediaItems.push(m);
+            }
           }
+        } else {
+          const directMedia = extractMediaFromTweet(node, false, options);
+          for (const m of directMedia) mediaItems.push(m);
         }
-      } else {
-        const directMedia = extractMediaFromTweet(node, false, options);
-        for (const m of directMedia) mediaItems.push(m);
       }
     }
 
     if (Array.isArray(node)) {
-      for (const item of node) walk(item);
+      for (const item of node) walk(item, insideQuoted);
     } else {
-      for (const key of Object.keys(node)) walk(node[key]);
+      for (const key of Object.keys(node)) {
+        const isQuoteKey = key === 'quoted_status_result' || key === 'retweeted_status_result';
+        walk(node[key], insideQuoted || isQuoteKey);
+      }
     }
   }
 
-  walk(json.data || json);
-  return { mediaItems, nextCursor };
+  walk(json.data || json, false);
+  return { mediaItems, tweetLinks, nextCursor };
 }
 
 /**
@@ -1016,6 +1067,133 @@ async function triggerDirectFileDownload(mediaItem, filename) {
 }
 
 /**
+ * Downloads a UTF-8 plain text file directly via Blob URL / Offscreen / Data URL fallback (no JSZip).
+ */
+async function triggerTextFileDownload(textContent, filename) {
+  const finalFilename = filename || 'My_Account_Links.txt';
+  currentDownloadFilename = finalFilename;
+
+  // METHOD 1: Direct Service Worker Blob URL (Chrome 116+)
+  let directBlobSuccess = false;
+  try {
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const txtBlob = new Blob([textContent], { type: 'text/plain;charset=utf-8' });
+      const txtBlobUrl = URL.createObjectURL(txtBlob);
+
+      try {
+        await new Promise((resolve, reject) => {
+          chrome.downloads.download(
+            {
+              url: txtBlobUrl,
+              filename: finalFilename,
+              conflictAction: 'uniquify',
+              saveAs: true
+            },
+            (downloadId) => {
+              if (chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message));
+              } else {
+                currentDownloadId = downloadId;
+                directBlobSuccess = true;
+                const safetyTimer = setTimeout(() => {
+                  cleanupBlobDownload(downloadId);
+                }, 60000);
+                activeBlobDownloads.set(downloadId, {
+                  blobUrl: txtBlobUrl,
+                  isOffscreen: false,
+                  timer: safetyTimer
+                });
+                resolve(downloadId);
+              }
+            }
+          );
+        });
+      } catch (downloadErr) {
+        try { URL.revokeObjectURL(txtBlobUrl); } catch (e) {}
+        throw downloadErr;
+      }
+    }
+  } catch (err) {
+    console.debug('[TwitterDownloader] Direct text blob URL unavailable, trying offscreen:', err);
+  }
+
+  if (directBlobSuccess) return;
+
+  // METHOD 2: Offscreen Document
+  let offscreenSuccess = false;
+  if (chrome.offscreen) {
+    try {
+      const existing = await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT']
+      }).catch(() => []);
+
+      if (existing.length === 0) {
+        await chrome.offscreen.createDocument({
+          url: 'offscreen.html',
+          reasons: ['BLOBS'],
+          justification: 'Create Blob URL for plain text links export'
+        }).catch(() => {});
+      }
+
+      const res = await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        action: 'DOWNLOAD_TEXT',
+        textContent: textContent,
+        filename: finalFilename
+      });
+
+      if (res && res.ok) {
+        offscreenSuccess = true;
+        if (typeof res.downloadId === 'number') {
+          currentDownloadId = res.downloadId;
+          const safetyTimer = setTimeout(() => {
+            cleanupBlobDownload(res.downloadId);
+          }, 60000);
+          activeBlobDownloads.set(res.downloadId, {
+            blobUrl: res.blobUrl || null,
+            isOffscreen: true,
+            timer: safetyTimer
+          });
+        } else {
+          setTimeout(() => {
+            closeOffscreenIfIdle();
+          }, 16000);
+        }
+      } else {
+        await closeOffscreenIfIdle();
+      }
+    } catch (e) {
+      console.warn('[TwitterDownloader] Offscreen text download failed, using Data URL fallback:', e);
+      await closeOffscreenIfIdle();
+    }
+  }
+
+  if (offscreenSuccess) return;
+
+  // METHOD 3: UTF-8 Data URL fallback
+  const dataUrl = `data:text/plain;charset=utf-8,${encodeURIComponent(textContent)}`;
+  await new Promise((resolve, reject) => {
+    chrome.downloads.download(
+      {
+        url: dataUrl,
+        filename: finalFilename,
+        conflictAction: 'uniquify',
+        saveAs: true
+      },
+      (id) => {
+        if (chrome.runtime.lastError) {
+          currentDownloadFilename = null;
+          reject(new Error(chrome.runtime.lastError.message));
+        } else {
+          currentDownloadId = id;
+          resolve(id);
+        }
+      }
+    );
+  });
+}
+
+/**
  * Triggers ZIP download using dynamic file naming and leak-free Blob/offscreen cleanup.
  */
 async function triggerZipDownload(zipUint8Array, zipFilename, twitterHandle) {
@@ -1245,6 +1423,7 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
     totalFound: 0,
     totalImages: 0,
     totalVideos: 0,
+    totalLinks: 0,
     totalBuffered: 0,
     zipProgress: 0,
     pagesFetched: 0,
@@ -1453,11 +1632,8 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
 }
 
 /**
- * MODE 2: Independent Account Backup (Bookmarks & Likes):
- * 1. Fetches personal media from Bookmarks and/or Likes GraphQL endpoints.
- * 2. Buffers ALL items into a single JSZip instance in memory.
- * 3. Generates one final My_Account_Backup.zip (or [handle]_Backup.zip) archive.
- * 4. Triggers ONE single download prompt with dynamic file naming.
+ * MODE 2: Independent Account Backup (Bookmarks & Likes — Media or Links .txt):
+ * Supports Media-only, Links-only (.txt), and Mixed (Media + .txt inside ZIP) exports.
  */
 async function startBackupJob(userOptions) {
   abortRequested = false;
@@ -1466,6 +1642,8 @@ async function startBackupJob(userOptions) {
     {
       backupBookmarks: true,
       backupLikes: true,
+      bookmarksMode: 'media', // 'media' | 'links'
+      likesMode: 'media',     // 'media' | 'links'
       includeImages: true,
       includeVideos: true,
       maxLimitEnabled: false,
@@ -1475,19 +1653,37 @@ async function startBackupJob(userOptions) {
   );
   options.maxLimitCount = Math.max(1, parseInt(options.maxLimitCount, 10) || 100);
 
+  const bmLinksMode = Boolean(options.backupBookmarks && options.bookmarksMode === 'links');
+  const bmMediaMode = Boolean(options.backupBookmarks && options.bookmarksMode !== 'links');
+  const lkLinksMode = Boolean(options.backupLikes && options.likesMode === 'links');
+  const lkMediaMode = Boolean(options.backupLikes && options.likesMode !== 'links');
+
+  const isLinksOnly = (bmLinksMode || lkLinksMode) && !bmMediaMode && !lkMediaMode;
+  const isMixedMode = (bmLinksMode || lkLinksMode) && (bmMediaMode || lkMediaMode);
+
+  let initialFilename = 'My_Account_Backup.zip';
+  if (isLinksOnly) {
+    if (bmLinksMode && lkLinksMode) initialFilename = 'My_Account_Links.txt';
+    else if (bmLinksMode) initialFilename = 'My_Bookmarks_Links.txt';
+    else initialFilename = 'My_Likes_Links.txt';
+  }
+
   jobState = {
     jobType: 'backup',
-    downloadMode: options.maxLimitEnabled && options.maxLimitCount === 1 ? 'single' : 'zip',
+    downloadMode: isLinksOnly
+      ? 'links'
+      : (options.maxLimitEnabled && options.maxLimitCount === 1 && !isMixedMode ? 'single' : 'zip'),
     status: 'resolving',
     handle: 'My_Account',
     twitterHandle: 'My_Account',
-    backupFilename: 'My_Account_Backup.zip',
+    backupFilename: initialFilename,
     outputFilename: '',
     userId: '',
     avatarUrl: jobState.avatarUrl || '',
     totalFound: 0,
     totalImages: 0,
     totalVideos: 0,
+    totalLinks: 0,
     totalBuffered: 0,
     zipProgress: 0,
     pagesFetched: 0,
@@ -1521,49 +1717,85 @@ async function startBackupJob(userOptions) {
 
     const seenMediaUrls = new Set();
     const allMedia = [];
+    const seenBookmarkLinks = new Set();
+    const bookmarkLinks = [];
+    const seenLikeLinks = new Set();
+    const likeLinks = [];
 
-    // STEP 1: BACKUP BOOKMARKS
+    // STEP 1: BACKUP BOOKMARKS (Media OR Links)
     if (options.backupBookmarks && !abortRequested) {
       jobState.status = 'fetching';
-      broadcastState('Fetching Bookmarks media...');
+      broadcastState(bmLinksMode ? 'Extracting Bookmark links...' : 'Fetching Bookmarks media...');
 
       let cursor = null;
       let prevCursor = null;
       let hasMore = true;
       let bmPages = 0;
 
+      const bmFetchOpts = {
+        ...options,
+        extractMedia: bmMediaMode,
+        extractLinks: bmLinksMode
+      };
+
       while (hasMore && !abortRequested) {
         bmPages++;
         jobState.pagesFetched++;
-        broadcastState(`Scanning Bookmarks page ${bmPages}... (${allMedia.length} media found)`);
+        broadcastState(
+          bmLinksMode
+            ? `Scanning Bookmarks page ${bmPages}... (${bookmarkLinks.length} links)`
+            : `Scanning Bookmarks page ${bmPages}... (${allMedia.length} media)`
+        );
 
-        const pageResult = await fetchBookmarksPage(cursor, session, options);
+        const pageResult = await fetchBookmarksPage(cursor, session, bmFetchOpts);
         let newCount = 0;
-        for (const item of pageResult.mediaItems) {
-          if (!seenMediaUrls.has(item.originalUrl)) {
-            seenMediaUrls.add(item.originalUrl);
-            item.filename = `Bookmarks_${item.filename}`;
-            allMedia.push(item);
-            newCount++;
 
-            if (item.type === 'image') jobState.totalImages++;
-            else if (item.type === 'video') jobState.totalVideos++;
-
-            if (options.maxLimitEnabled && allMedia.length >= options.maxLimitCount) {
-              break;
+        if (bmLinksMode) {
+          for (const link of pageResult.tweetLinks || []) {
+            if (!seenBookmarkLinks.has(link)) {
+              seenBookmarkLinks.add(link);
+              bookmarkLinks.push(link);
+              newCount++;
+              if (options.maxLimitEnabled && bookmarkLinks.length >= options.maxLimitCount) {
+                break;
+              }
             }
           }
+          jobState.totalLinks = bookmarkLinks.length + likeLinks.length;
+        } else {
+          for (const item of pageResult.mediaItems) {
+            if (!seenMediaUrls.has(item.originalUrl)) {
+              seenMediaUrls.add(item.originalUrl);
+              item.filename = `Bookmarks_${item.filename}`;
+              allMedia.push(item);
+              newCount++;
+
+              if (item.type === 'image') jobState.totalImages++;
+              else if (item.type === 'video') jobState.totalVideos++;
+
+              if (options.maxLimitEnabled && allMedia.length >= options.maxLimitCount) {
+                break;
+              }
+            }
+          }
+          jobState.totalFound = allMedia.length;
         }
 
-        jobState.totalFound = allMedia.length;
         cursor = pageResult.nextCursor;
         jobState.currentCursor = cursor;
 
         broadcastState(
-          `Bookmarks Page ${bmPages}: Found ${newCount} media (Total: ${allMedia.length})`
+          bmLinksMode
+            ? `Bookmarks Page ${bmPages}: ${bookmarkLinks.length} links collected`
+            : `Bookmarks Page ${bmPages}: Found ${newCount} media (Total: ${allMedia.length})`
         );
 
-        if (options.maxLimitEnabled && allMedia.length >= options.maxLimitCount) {
+        if (
+          options.maxLimitEnabled &&
+          (bmLinksMode
+            ? bookmarkLinks.length >= options.maxLimitCount
+            : allMedia.length >= options.maxLimitCount)
+        ) {
           hasMore = false;
           break;
         }
@@ -1572,7 +1804,10 @@ async function startBackupJob(userOptions) {
           hasMore = false;
           break;
         }
-        if (newCount === 0 && pageResult.mediaItems.length === 0) {
+        const pageEmpty = bmLinksMode
+          ? (pageResult.tweetLinks || []).length === 0
+          : pageResult.mediaItems.length === 0;
+        if (newCount === 0 && pageEmpty) {
           hasMore = false;
           break;
         }
@@ -1582,12 +1817,16 @@ async function startBackupJob(userOptions) {
       }
     }
 
-    // STEP 2: BACKUP LIKES
-    if (
+    // STEP 2: BACKUP LIKES (Media OR Links)
+    const canFetchLikes =
       options.backupLikes &&
       !abortRequested &&
-      (!options.maxLimitEnabled || allMedia.length < options.maxLimitCount)
-    ) {
+      (!options.maxLimitEnabled ||
+        (lkLinksMode
+          ? likeLinks.length < options.maxLimitCount
+          : allMedia.length < options.maxLimitCount));
+
+    if (canFetchLikes) {
       if (!jobState.userId) {
         broadcastState('Resolving authenticated user ID for Likes backup...');
         const user = await getAuthenticatedUser(session);
@@ -1599,45 +1838,77 @@ async function startBackupJob(userOptions) {
       }
 
       jobState.status = 'fetching';
-      broadcastState(`Fetching Liked tweets media for user ID ${jobState.userId}...`);
+      broadcastState(lkLinksMode ? 'Extracting Liked tweet links...' : `Fetching Liked tweets media...`);
 
       let cursor = null;
       let prevCursor = null;
       let hasMore = true;
       let likePages = 0;
 
+      const lkFetchOpts = {
+        ...options,
+        extractMedia: lkMediaMode,
+        extractLinks: lkLinksMode
+      };
+
       while (hasMore && !abortRequested) {
         likePages++;
         jobState.pagesFetched++;
-        broadcastState(`Scanning Likes page ${likePages}... (${allMedia.length} media found)`);
+        broadcastState(
+          lkLinksMode
+            ? `Scanning Likes page ${likePages}... (${jobState.totalLinks} links)`
+            : `Scanning Likes page ${likePages}... (${allMedia.length} media)`
+        );
 
-        const pageResult = await fetchLikesPage(jobState.userId, cursor, session, options);
+        const pageResult = await fetchLikesPage(jobState.userId, cursor, session, lkFetchOpts);
         let newCount = 0;
-        for (const item of pageResult.mediaItems) {
-          if (!seenMediaUrls.has(item.originalUrl)) {
-            seenMediaUrls.add(item.originalUrl);
-            item.filename = `Likes_${item.filename}`;
-            allMedia.push(item);
-            newCount++;
 
-            if (item.type === 'image') jobState.totalImages++;
-            else if (item.type === 'video') jobState.totalVideos++;
-
-            if (options.maxLimitEnabled && allMedia.length >= options.maxLimitCount) {
-              break;
+        if (lkLinksMode) {
+          for (const link of pageResult.tweetLinks || []) {
+            if (!seenLikeLinks.has(link)) {
+              seenLikeLinks.add(link);
+              likeLinks.push(link);
+              newCount++;
+              if (options.maxLimitEnabled && likeLinks.length >= options.maxLimitCount) {
+                break;
+              }
             }
           }
+          jobState.totalLinks = bookmarkLinks.length + likeLinks.length;
+        } else {
+          for (const item of pageResult.mediaItems) {
+            if (!seenMediaUrls.has(item.originalUrl)) {
+              seenMediaUrls.add(item.originalUrl);
+              item.filename = `Likes_${item.filename}`;
+              allMedia.push(item);
+              newCount++;
+
+              if (item.type === 'image') jobState.totalImages++;
+              else if (item.type === 'video') jobState.totalVideos++;
+
+              if (options.maxLimitEnabled && allMedia.length >= options.maxLimitCount) {
+                break;
+              }
+            }
+          }
+          jobState.totalFound = allMedia.length;
         }
 
-        jobState.totalFound = allMedia.length;
         cursor = pageResult.nextCursor;
         jobState.currentCursor = cursor;
 
         broadcastState(
-          `Likes Page ${likePages}: Found ${newCount} media (Total: ${allMedia.length})`
+          lkLinksMode
+            ? `Likes Page ${likePages}: ${jobState.totalLinks} links collected`
+            : `Likes Page ${likePages}: Found ${newCount} media (Total: ${allMedia.length})`
         );
 
-        if (options.maxLimitEnabled && allMedia.length >= options.maxLimitCount) {
+        if (
+          options.maxLimitEnabled &&
+          (lkLinksMode
+            ? likeLinks.length >= options.maxLimitCount
+            : allMedia.length >= options.maxLimitCount)
+        ) {
           hasMore = false;
           break;
         }
@@ -1646,7 +1917,10 @@ async function startBackupJob(userOptions) {
           hasMore = false;
           break;
         }
-        if (newCount === 0 && pageResult.mediaItems.length === 0) {
+        const pageEmpty = lkLinksMode
+          ? (pageResult.tweetLinks || []).length === 0
+          : pageResult.mediaItems.length === 0;
+        if (newCount === 0 && pageEmpty) {
           hasMore = false;
           break;
         }
@@ -1669,16 +1943,61 @@ async function startBackupJob(userOptions) {
       return;
     }
 
-    if (allMedia.length === 0) {
+    const totalLinksCount = bookmarkLinks.length + likeLinks.length;
+    jobState.totalLinks = totalLinksCount;
+
+    // ==================== PACKAGING RULE 1–3: LINKS ONLY (.txt, NO JSZip) ====================
+    if (isLinksOnly) {
+      if (totalLinksCount === 0) {
+        jobState.status = 'completed';
+        jobState.errorCode = 'NO_MEDIA';
+        jobState.outputFilename = '';
+        broadcastState('No links found in selected collections.');
+        return;
+      }
+
+      let txtFilename;
+      let txtContent;
+
+      if (bmLinksMode && lkLinksMode) {
+        txtFilename = 'My_Account_Links.txt';
+        const sections = [];
+        sections.push(`=== BOOKMARKS (${bookmarkLinks.length}) ===\n${bookmarkLinks.join('\n')}`);
+        sections.push(`=== LIKES (${likeLinks.length}) ===\n${likeLinks.join('\n')}`);
+        txtContent = sections.join('\n\n') + '\n';
+      } else if (bmLinksMode) {
+        txtFilename = 'My_Bookmarks_Links.txt';
+        txtContent = bookmarkLinks.join('\n') + '\n';
+      } else {
+        txtFilename = 'My_Likes_Links.txt';
+        txtContent = likeLinks.join('\n') + '\n';
+      }
+
+      jobState.downloadMode = 'links';
+      jobState.backupFilename = txtFilename;
+      jobState.outputFilename = txtFilename;
+      jobState.status = 'downloading';
+      jobState.zipProgress = 100;
+
+      broadcastState(`Exporting ${totalLinksCount} links to ${txtFilename}...`);
+      await triggerTextFileDownload(txtContent, txtFilename);
+
       jobState.status = 'completed';
-      jobState.errorCode = 'NO_MEDIA';
-      jobState.outputFilename = '';
-      broadcastState('Backup complete: No media found in selected collections (Bookmarks / Likes).');
+      broadcastState(`Done! Exported ${totalLinksCount} links to '${txtFilename}'.`);
       return;
     }
 
-    // SMART SINGLE-FILE PATH: Bypass JSZip completely when strictly 1 item is extracted
-    if (allMedia.length === 1) {
+    // ==================== EMPTY CHECK (MEDIA OR MIXED) ====================
+    if (allMedia.length === 0 && totalLinksCount === 0) {
+      jobState.status = 'completed';
+      jobState.errorCode = 'NO_MEDIA';
+      jobState.outputFilename = '';
+      broadcastState('Backup complete: No media or links found in selected collections.');
+      return;
+    }
+
+    // ==================== PACKAGING RULE 5: MEDIA-ONLY SMART SINGLE FILE ====================
+    if (!isMixedMode && allMedia.length === 1) {
       const singleItem = allMedia[0];
       const singleFilename = buildSingleFilename(singleItem, 'backup', jobState.handle);
 
@@ -1707,32 +2026,42 @@ async function startBackupJob(userOptions) {
       return;
     }
 
-    // STEP 3: Buffer ALL media into single JSZip (2+ items)
+    // ==================== PACKAGING RULE 4 & 5: ZIP (MIXED MODE OR 2+ MEDIA) ====================
     jobState.downloadMode = 'zip';
     let zip = new JSZip();
     let zipBytes = null;
     try {
-      jobState.status = 'buffering';
-      broadcastState(`Buffering all ${allMedia.length} backup media files into RAM...`);
+      if (allMedia.length > 0) {
+        jobState.status = 'buffering';
+        broadcastState(`Buffering ${allMedia.length} backup media files into RAM...`);
 
-      await bufferAllMediaIntoZip(allMedia, zip);
+        await bufferAllMediaIntoZip(allMedia, zip);
 
-      if (abortRequested) {
-        jobState.status = 'idle';
-        broadcastState('Backup cancelled.');
-        return;
+        if (abortRequested) {
+          jobState.status = 'idle';
+          broadcastState('Backup cancelled.');
+          return;
+        }
       }
 
-      if (jobState.totalBuffered === 0) {
+      // Add .txt link files in Mixed Mode
+      if (bmLinksMode && bookmarkLinks.length > 0) {
+        zip.file('bookmarks_links.txt', bookmarkLinks.join('\n') + '\n');
+      }
+      if (lkLinksMode && likeLinks.length > 0) {
+        zip.file('likes_links.txt', likeLinks.join('\n') + '\n');
+      }
+
+      if (zip.length === 0) {
         throw createTypedError(
           'Failed to download backup media files. Check your network connection and try again.',
           'BUFFER_FAILED'
         );
       }
 
-      // STEP 4: Generate single final ZIP file
+      // Generate single final ZIP file
       jobState.status = 'zipping';
-      broadcastState('Zipping all backup media into final archive...');
+      broadcastState('Zipping backup into final archive...');
 
       zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
         jobState.zipProgress = progress.percent;
@@ -1747,13 +2076,14 @@ async function startBackupJob(userOptions) {
       }
     }
 
-    // STEP 5: Trigger ONE single download dynamically named My_Account_Backup.zip
     const cleanHandle = String(jobState.handle || 'My_Account')
       .replace(/^@+/, '')
       .replace(/[^a-zA-Z0-9_]/g, '');
-    const backupFilename = cleanHandle && cleanHandle !== 'My_Account'
-      ? `${cleanHandle}_Backup.zip`
-      : 'My_Account_Backup.zip';
+    const backupFilename = isMixedMode
+      ? 'My_Account_Backup.zip'
+      : (cleanHandle && cleanHandle !== 'My_Account'
+          ? `${cleanHandle}_Backup.zip`
+          : 'My_Account_Backup.zip');
     jobState.backupFilename = backupFilename;
     jobState.outputFilename = backupFilename;
 
@@ -1762,9 +2092,10 @@ async function startBackupJob(userOptions) {
     zipBytes = null; // Release reference for GC
 
     jobState.status = 'completed';
-    broadcastState(
-      `Done! Backed up ${jobState.totalBuffered} files in single '${backupFilename}' (Images: ${jobState.totalImages}, Videos: ${jobState.totalVideos})`
-    );
+    const summaryParts = [];
+    if (jobState.totalBuffered > 0) summaryParts.push(`${jobState.totalBuffered} media`);
+    if (totalLinksCount > 0) summaryParts.push(`${totalLinksCount} links`);
+    broadcastState(`Done! Backed up ${summaryParts.join(' + ')} in '${backupFilename}'.`);
   } catch (err) {
     console.error('[TwitterDownloader] Backup failed:', err);
     jobState.status = 'error';

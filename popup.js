@@ -49,6 +49,8 @@ const TRANSLATIONS = {
     toggleBookmarksSub: 'Saved Bookmarks Media',
     toggleLikesName: 'Likes',
     toggleLikesSub: 'Liked Tweets Media',
+    modeMedia: 'Media',
+    modeLinks: 'Links (.txt)',
     statusReady: 'Ready',
     statusReadyBackup: 'Ready',
     statusScanningApi: 'Scanning',
@@ -67,12 +69,14 @@ const TRANSLATIONS = {
     statTotalShort: 'total',
     statImagesShort: 'img',
     statVideosShort: 'vid',
+    statLinksShort: 'links',
     recentBuffered: 'Buffered',
     itemsCountSuffix: 'buffered',
     btnDownload: 'Download Media (Single ZIP)',
     btnDownloadDirect: 'Download Media (Direct File)',
     btnStartBackup: 'Start Backup (Single ZIP)',
     btnStartBackupDirect: 'Start Backup (Direct File)',
+    btnExportLinks: 'Export Links (.txt)',
     btnCancel: 'Cancel',
     targetPrefix: 'Target:',
     targetDirectSingle: 'Direct single file',
@@ -134,6 +138,8 @@ const TRANSLATIONS = {
     toggleBookmarksSub: 'وسائط الإشارات المحفوظة',
     toggleLikesName: 'الإعجابات',
     toggleLikesSub: 'وسائط التغريدات المعجب بها',
+    modeMedia: 'الوسائط',
+    modeLinks: 'روابط (.txt)',
     statusReady: 'جاهز',
     statusReadyBackup: 'جاهز',
     statusScanningApi: 'جاري الفحص',
@@ -152,12 +158,14 @@ const TRANSLATIONS = {
     statTotalShort: 'الكل',
     statImagesShort: 'صور',
     statVideosShort: 'فيديو',
+    statLinksShort: 'رابط',
     recentBuffered: 'المخزنة',
     itemsCountSuffix: 'عنصر',
     btnDownload: 'تحميل الوسائط (ملف ZIP موحد)',
     btnDownloadDirect: 'تحميل الوسائط (ملف مباشر)',
     btnStartBackup: 'بدء النسخ الاحتياطي (ملف ZIP موحد)',
     btnStartBackupDirect: 'بدء النسخ الاحتياطي (ملف مباشر)',
+    btnExportLinks: 'استخراج الروابط (.txt)',
     btnCancel: 'إلغاء',
     targetPrefix: 'الهدف:',
     targetDirectSingle: 'ملف واحد مباشر',
@@ -207,6 +215,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   // DOM Elements - Backup Section
   const toggleBackupBookmarks = document.getElementById('toggleBackupBookmarks');
   const toggleBackupLikes = document.getElementById('toggleBackupLikes');
+  const bookmarksModeRow = document.getElementById('bookmarksModeRow');
+  const bookmarksModeMedia = document.getElementById('bookmarksModeMedia');
+  const bookmarksModeLinks = document.getElementById('bookmarksModeLinks');
+  const likesModeRow = document.getElementById('likesModeRow');
+  const likesModeMedia = document.getElementById('likesModeMedia');
+  const likesModeLinks = document.getElementById('likesModeLinks');
   const backupAvatarImg = document.getElementById('backupAvatarImg');
   const backupAvatarFallback = document.getElementById('backupAvatarFallback');
 
@@ -215,9 +229,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const progressPercentageEl = document.getElementById('progressPercentage');
   const progressBarEl = document.getElementById('progressBar');
   const spinnerIcon = document.getElementById('spinnerIcon');
+  const mediaStatsGroup = document.getElementById('mediaStatsGroup');
+  const mixedStatsSep = document.getElementById('mixedStatsSep');
+  const linksStatsGroup = document.getElementById('linksStatsGroup');
   const statTotalEl = document.getElementById('statTotal');
   const statImagesEl = document.getElementById('statImages');
   const statVideosEl = document.getElementById('statVideos');
+  const statLinksEl = document.getElementById('statLinks');
 
   // DOM Elements - Media Selection & Limit (Shared)
   const toggleImages = document.getElementById('toggleImages');
@@ -251,6 +269,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   let isJobRunning = false;
   let currentMode = 'profile'; // 'profile' | 'backup'
   let currentLang = 'en';     // 'en' | 'ar'
+  let bookmarksMode = 'media'; // 'media' | 'links'
+  let likesMode = 'media';     // 'media' | 'links'
   let latestJobState = null;
   // Profile resolution state: 'checking' | 'not_twitter' | 'not_profile' | 'reload_tab' | 'resolving' | 'ready' | 'resolve_error'
   let profileStatus = 'checking';
@@ -300,7 +320,87 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   /**
-   * Dynamically updates action button labels between Single ZIP and Direct File.
+   * Computes current Backup packaging mode (Links-only, Mixed, or Media-only) and target filename.
+   */
+  function getBackupPackagingInfo() {
+    const bmOn = Boolean(toggleBackupBookmarks?.checked);
+    const lkOn = Boolean(toggleBackupLikes?.checked);
+    const bmLinks = bmOn && bookmarksMode === 'links';
+    const lkLinks = lkOn && likesMode === 'links';
+    const bmMedia = bmOn && bookmarksMode !== 'links';
+    const lkMedia = lkOn && likesMode !== 'links';
+    const isLinksOnly = (bmLinks || lkLinks) && !bmMedia && !lkMedia;
+    const isMixed = (bmLinks || lkLinks) && (bmMedia || lkMedia);
+
+    let targetFilename = 'My_Account_Backup.zip';
+    if (isLinksOnly) {
+      if (bmLinks && lkLinks) targetFilename = 'My_Account_Links.txt';
+      else if (bmLinks) targetFilename = 'My_Bookmarks_Links.txt';
+      else targetFilename = 'My_Likes_Links.txt';
+    }
+
+    return { bmOn, lkOn, bmLinks, lkLinks, bmMedia, lkMedia, isLinksOnly, isMixed, targetFilename };
+  }
+
+  /**
+   * Shows/hides inline Media vs Links counters based on active tab & job state.
+   */
+  function updateStatsVisibility(state) {
+    if (!mediaStatsGroup || !linksStatsGroup || !mixedStatsSep) return;
+
+    const isBackupContext = currentMode === 'backup' || (isJobRunning && state?.jobType === 'backup');
+    if (!isBackupContext) {
+      mediaStatsGroup.classList.remove('hidden');
+      mixedStatsSep.classList.add('hidden');
+      linksStatsGroup.classList.add('hidden');
+      return;
+    }
+
+    const info = getBackupPackagingInfo();
+    const stateLinksOnly = state?.jobType === 'backup' && state?.downloadMode === 'links';
+    const hasStateLinks = (state?.totalLinks || 0) > 0;
+    const hasStateMedia = (state?.totalFound || 0) > 0;
+
+    if (info.isLinksOnly || (stateLinksOnly && !hasStateMedia)) {
+      mediaStatsGroup.classList.add('hidden');
+      mixedStatsSep.classList.add('hidden');
+      linksStatsGroup.classList.remove('hidden');
+    } else if (info.isMixed || (hasStateLinks && hasStateMedia)) {
+      mediaStatsGroup.classList.remove('hidden');
+      mixedStatsSep.classList.remove('hidden');
+      linksStatsGroup.classList.remove('hidden');
+    } else {
+      mediaStatsGroup.classList.remove('hidden');
+      mixedStatsSep.classList.add('hidden');
+      linksStatsGroup.classList.add('hidden');
+    }
+  }
+
+  /**
+   * Syncs collapsible Bookmarks / Likes format sub-rows and active pill states.
+   */
+  function updateBackupSubRowsUI() {
+    if (bookmarksModeRow) {
+      bookmarksModeRow.classList.toggle('collapsed', !toggleBackupBookmarks.checked);
+    }
+    if (likesModeRow) {
+      likesModeRow.classList.toggle('collapsed', !toggleBackupLikes.checked);
+    }
+    if (bookmarksModeMedia && bookmarksModeLinks) {
+      bookmarksModeMedia.classList.toggle('active', bookmarksMode !== 'links');
+      bookmarksModeLinks.classList.toggle('active', bookmarksMode === 'links');
+    }
+    if (likesModeMedia && likesModeLinks) {
+      likesModeMedia.classList.toggle('active', likesMode !== 'links');
+      likesModeLinks.classList.toggle('active', likesMode === 'links');
+    }
+    updateStatsVisibility(latestJobState);
+    updateActionButtonText();
+    updateDestFolderText();
+  }
+
+  /**
+   * Dynamically updates action button labels between Single ZIP, Direct File, and Export Links (.txt).
    */
   function updateActionButtonText() {
     const singleMode = isSingleFileMode();
@@ -308,7 +408,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnDownloadText.textContent = singleMode ? t('btnDownloadDirect') : t('btnDownload');
     }
     if (btnStartBackupText) {
-      btnStartBackupText.textContent = singleMode ? t('btnStartBackupDirect') : t('btnStartBackup');
+      const info = getBackupPackagingInfo();
+      if (info.isLinksOnly) {
+        btnStartBackupText.textContent = t('btnExportLinks');
+      } else if (info.isMixed) {
+        btnStartBackupText.textContent = t('btnStartBackup');
+      } else {
+        btnStartBackupText.textContent = singleMode ? t('btnStartBackupDirect') : t('btnStartBackup');
+      }
     }
   }
 
@@ -323,21 +430,36 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function updateDestFolderText() {
+    if (currentMode === 'backup') {
+      const info = getBackupPackagingInfo();
+      if (info.isLinksOnly) {
+        destFolderText.textContent = info.targetFilename;
+        return;
+      }
+      if (info.isMixed) {
+        destFolderText.textContent = 'My_Account_Backup.zip';
+        return;
+      }
+      if (isSingleFileMode()) {
+        destFolderText.textContent = t('targetDirectSingle');
+        return;
+      }
+      const name =
+        latestJobState?.jobType === 'backup' &&
+        latestJobState?.backupFilename &&
+        latestJobState.backupFilename.endsWith('.zip')
+          ? latestJobState.backupFilename
+          : 'My_Account_Backup.zip';
+      destFolderText.textContent = name;
+      return;
+    }
+
     if (isSingleFileMode()) {
       destFolderText.textContent = t('targetDirectSingle');
       return;
     }
-
-    if (currentMode === 'backup') {
-      const name =
-        latestJobState?.jobType === 'backup' && latestJobState?.backupFilename
-          ? latestJobState.backupFilename
-          : 'My_Account_Backup.zip';
-      destFolderText.textContent = name;
-    } else {
-      const name = activeHandle ? `${activeHandle}_Media.zip` : '[Handle]_Media.zip';
-      destFolderText.textContent = name;
-    }
+    const name = activeHandle ? `${activeHandle}_Media.zip` : '[Handle]_Media.zip';
+    destFolderText.textContent = name;
   }
 
   /**
@@ -646,6 +768,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!isJobRunning) {
         btnDownload.classList.remove('hidden');
         btnStartBackup.classList.add('hidden');
+        updateStatsVisibility(latestJobState);
+        updateActionButtonText();
         updateDestFolderText();
         validateFilterSelection();
       }
@@ -660,7 +784,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!isJobRunning) {
         btnStartBackup.classList.remove('hidden');
         btnDownload.classList.add('hidden');
-        updateDestFolderText();
+        updateBackupSubRowsUI();
         validateBackupSelection();
       }
     }
@@ -721,7 +845,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (typeof res.backupOptions.backupLikes === 'boolean') {
           toggleBackupLikes.checked = res.backupOptions.backupLikes;
         }
+        if (res.backupOptions.bookmarksMode === 'links' || res.backupOptions.bookmarksMode === 'media') {
+          bookmarksMode = res.backupOptions.bookmarksMode;
+        }
+        if (res.backupOptions.likesMode === 'links' || res.backupOptions.likesMode === 'media') {
+          likesMode = res.backupOptions.likesMode;
+        }
       }
+      updateBackupSubRowsUI();
 
       // 4. Active mode tab
       if (res.activeMode === 'backup') {
@@ -756,9 +887,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     chrome.storage.local.set({
       backupOptions: {
         backupBookmarks: toggleBackupBookmarks.checked,
-        backupLikes: toggleBackupLikes.checked
+        backupLikes: toggleBackupLikes.checked,
+        bookmarksMode: bookmarksMode,
+        likesMode: likesMode
       }
     });
+    updateBackupSubRowsUI();
     if (currentMode === 'backup') validateBackupSelection();
   }
 
@@ -809,6 +943,35 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   toggleBackupBookmarks.addEventListener('change', saveBackupOptions);
   toggleBackupLikes.addEventListener('change', saveBackupOptions);
+
+  if (bookmarksModeMedia) {
+    bookmarksModeMedia.addEventListener('click', () => {
+      if (isJobRunning) return;
+      bookmarksMode = 'media';
+      saveBackupOptions();
+    });
+  }
+  if (bookmarksModeLinks) {
+    bookmarksModeLinks.addEventListener('click', () => {
+      if (isJobRunning) return;
+      bookmarksMode = 'links';
+      saveBackupOptions();
+    });
+  }
+  if (likesModeMedia) {
+    likesModeMedia.addEventListener('click', () => {
+      if (isJobRunning) return;
+      likesMode = 'media';
+      saveBackupOptions();
+    });
+  }
+  if (likesModeLinks) {
+    likesModeLinks.addEventListener('click', () => {
+      if (isJobRunning) return;
+      likesMode = 'links';
+      saveBackupOptions();
+    });
+  }
 
   function validateFilterSelection() {
     if (!toggleImages.checked && !toggleVideos.checked) {
@@ -1021,6 +1184,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const isBackupJob = state.jobType === 'backup';
     const isSingleDownload = state.downloadMode === 'single';
+    const isLinksDownload = state.downloadMode === 'links';
 
     // Determine active running state FIRST so toggle disabled states are always in sync
     const runningStatuses = new Set(['resolving', 'fetching', 'buffering', 'zipping', 'downloading']);
@@ -1045,6 +1209,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
+    updateStatsVisibility(state);
     updateActionButtonText();
     updateDestFolderText();
 
@@ -1059,6 +1224,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     statTotalEl.textContent = state.totalFound || 0;
     statImagesEl.textContent = state.totalImages || 0;
     statVideosEl.textContent = state.totalVideos || 0;
+    if (statLinksEl) statLinksEl.textContent = state.totalLinks || 0;
 
     // Disable filter toggles & limit input while job is actively running
     toggleImages.disabled = isJobRunning;
@@ -1068,6 +1234,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     limitInput.disabled = isJobRunning || !toggleLimit.checked;
     toggleBackupBookmarks.disabled = isJobRunning;
     toggleBackupLikes.disabled = isJobRunning;
+    if (bookmarksModeMedia) bookmarksModeMedia.disabled = isJobRunning;
+    if (bookmarksModeLinks) bookmarksModeLinks.disabled = isJobRunning;
+    if (likesModeMedia) likesModeMedia.disabled = isJobRunning;
+    if (likesModeLinks) likesModeLinks.disabled = isJobRunning;
 
     switch (state.status) {
       case 'resolving':
@@ -1081,10 +1251,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         progressBarEl.classList.add('animated-stripes');
         progressBarEl.style.width = '25%';
         progressPercentageEl.textContent = t('statusScanningShort');
-        statusMessageEl.textContent =
-          currentLang === 'ar'
-            ? `جاري فحص الوسائط... (تم العثور على ${state.totalFound || 0})`
-            : state.logMessage || 'Scanning media...';
+        if (currentLang === 'ar') {
+          statusMessageEl.textContent = isLinksDownload
+            ? `جاري استخراج الروابط... (${state.totalLinks || 0} رابط)`
+            : `جاري فحص الوسائط... (${state.totalFound || 0})`;
+        } else {
+          statusMessageEl.textContent = state.logMessage || 'Scanning...';
+        }
         break;
 
       case 'buffering':
@@ -1159,7 +1332,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         progressBarEl.classList.remove('animated-stripes');
 
-        if (state.errorCode === 'NO_MEDIA' || (state.totalFound === 0 && !state.outputFilename)) {
+        if (state.errorCode === 'NO_MEDIA' || (state.totalFound === 0 && (state.totalLinks || 0) === 0 && !state.outputFilename)) {
           statusBadgeEl.textContent = t('statusNoMedia');
           statusBadgeEl.className = 'status-badge badge-idle';
           progressBarEl.style.width = '100%';
@@ -1170,7 +1343,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           statusBadgeEl.className = 'status-badge badge-complete';
           progressBarEl.style.width = '100%';
           progressPercentageEl.textContent = '100%';
-          if (isSingleDownload) {
+          if (isLinksDownload) {
+            statusMessageEl.textContent =
+              currentLang === 'ar'
+                ? `اكتمل! تم استخراج ${state.totalLinks || 0} رابط في ${state.outputFilename || ''}`
+                : state.logMessage || `Done! Exported ${state.totalLinks || 0} links to '${state.outputFilename || ''}'.`;
+          } else if (isSingleDownload) {
             statusMessageEl.textContent =
               currentLang === 'ar'
                 ? `اكتمل! تم تحميل الملف مباشرة: ${state.outputFilename || ''}`
@@ -1310,6 +1488,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const backupOptions = {
       backupBookmarks: toggleBackupBookmarks.checked,
       backupLikes: toggleBackupLikes.checked,
+      bookmarksMode: bookmarksMode,
+      likesMode: likesMode,
       includeImages: toggleImages.checked,
       includeVideos: toggleVideos.checked,
       maxLimitEnabled: toggleLimit.checked,

@@ -18,7 +18,7 @@
           <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
         </svg>
         <span class="brand-name">X Media</span>
-        <span class="version-tag ltr-isolated" dir="ltr">v5.1</span>
+        <span class="version-tag ltr-isolated" dir="ltr">v6.0.1</span>
       </div>
       <div class="header-actions">
         <button id="btnThemeToggle" class="icon-btn" type="button" title="Toggle theme" aria-label="Toggle Theme">
@@ -159,31 +159,47 @@
 
       <!-- Backup Sources List -->
       <div class="settings-list">
-        <label class="setting-row">
-          <span class="setting-left">
-            <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>
-            </svg>
-            <span class="setting-label" data-i18n="toggleBookmarksName">Bookmarks</span>
-          </span>
-          <span class="switch-wrap">
-            <input type="checkbox" id="toggleBackupBookmarks" checked>
-            <span class="switch-track"></span>
-          </span>
-        </label>
+        <div class="backup-source-group">
+          <label class="setting-row">
+            <span class="setting-left">
+              <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>
+              </svg>
+              <span class="setting-label" data-i18n="toggleBookmarksName">Bookmarks</span>
+            </span>
+            <span class="switch-wrap">
+              <input type="checkbox" id="toggleBackupBookmarks" checked>
+              <span class="switch-track"></span>
+            </span>
+          </label>
+          <div id="bookmarksModeRow" class="sub-setting-row">
+            <div class="sub-seg" role="group" aria-label="Bookmarks format">
+              <button id="bookmarksModeMedia" class="sub-seg-btn active" type="button" data-mode="media" data-i18n="modeMedia">Media</button>
+              <button id="bookmarksModeLinks" class="sub-seg-btn" type="button" data-mode="links" data-i18n="modeLinks">Links (.txt)</button>
+            </div>
+          </div>
+        </div>
 
-        <label class="setting-row">
-          <span class="setting-left">
-            <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>
-            </svg>
-            <span class="setting-label" data-i18n="toggleLikesName">Likes</span>
-          </span>
-          <span class="switch-wrap">
-            <input type="checkbox" id="toggleBackupLikes" checked>
-            <span class="switch-track"></span>
-          </span>
-        </label>
+        <div class="backup-source-group">
+          <label class="setting-row">
+            <span class="setting-left">
+              <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>
+              </svg>
+              <span class="setting-label" data-i18n="toggleLikesName">Likes</span>
+            </span>
+            <span class="switch-wrap">
+              <input type="checkbox" id="toggleBackupLikes" checked>
+              <span class="switch-track"></span>
+            </span>
+          </label>
+          <div id="likesModeRow" class="sub-setting-row">
+            <div class="sub-seg" role="group" aria-label="Likes format">
+              <button id="likesModeMedia" class="sub-seg-btn active" type="button" data-mode="media" data-i18n="modeMedia">Media</button>
+              <button id="likesModeLinks" class="sub-seg-btn" type="button" data-mode="links" data-i18n="modeLinks">Links (.txt)</button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -195,11 +211,17 @@
           <span id="statusMessage" class="status-text" data-i18n="statusReady">Ready</span>
         </div>
         <div class="inline-stats ltr-isolated" dir="ltr">
-          <span><strong id="statTotal">0</strong> <span data-i18n="statTotalShort">total</span></span>
-          <span class="stat-sep">&middot;</span>
-          <span><strong id="statImages">0</strong> <span data-i18n="statImagesShort">img</span></span>
-          <span class="stat-sep">&middot;</span>
-          <span><strong id="statVideos">0</strong> <span data-i18n="statVideosShort">vid</span></span>
+          <span id="mediaStatsGroup" class="stats-group">
+            <span><strong id="statTotal">0</strong> <span data-i18n="statTotalShort">total</span></span>
+            <span class="stat-sep">&middot;</span>
+            <span><strong id="statImages">0</strong> <span data-i18n="statImagesShort">img</span></span>
+            <span class="stat-sep">&middot;</span>
+            <span><strong id="statVideos">0</strong> <span data-i18n="statVideosShort">vid</span></span>
+          </span>
+          <span id="mixedStatsSep" class="stat-sep hidden">&middot;</span>
+          <span id="linksStatsGroup" class="stats-group hidden">
+            <span><strong id="statLinks">0</strong> <span data-i18n="statLinksShort">links</span></span>
+          </span>
           <span id="progressPercentage" class="progress-pct hidden">0%</span>
         </div>
       </div>

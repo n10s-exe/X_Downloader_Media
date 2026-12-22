@@ -383,8 +383,71 @@ body {
   transition: background-color 0.12s ease;
 }
 
-.setting-row + .setting-row {
+.setting-row + .setting-row,
+.backup-source-group + .backup-source-group {
   border-top: 1px solid var(--border);
+}
+
+/* Collapsible Sub-Row for Backup Format (Media | Links .txt) */
+.sub-setting-row {
+  display: flex;
+  align-items: center;
+  padding-inline-start: 37px;
+  padding-inline-end: 12px;
+  height: 30px;
+  padding-bottom: 6px;
+  overflow: hidden;
+  opacity: 1;
+  transition: height 0.18s ease, opacity 0.15s ease, padding-bottom 0.18s ease;
+}
+
+.sub-setting-row.collapsed {
+  height: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sub-seg {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  width: 100%;
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.sub-seg-btn {
+  height: 20px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sub-seg-btn:hover:not(.active):not(:disabled) {
+  color: var(--text-primary);
+}
+
+.sub-seg-btn.active {
+  background-color: var(--tab-active);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: var(--tab-active-shadow);
+}
+
+.sub-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .setting-row:hover {
@@ -559,6 +622,12 @@ body {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.stats-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .inline-stats strong {
