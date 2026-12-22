@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>XDow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <!-- Compact Single-Row Header -->
+    <header class="header">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 512 512" width="18" height="18" fill="currentColor" aria-hidden="true">
+          <polygon points="356,92 404,92 156,340 108,340" />
+          <path fill-rule="evenodd" d="M108,92 H204 L404,340 H308 Z M152,118 H184 L360,314 H328 Z" />
+          <polygon points="196,374 218,352 256,390 294,352 316,374 256,434" />
+        </svg>
+        <span class="brand-name" data-i18n="brandName">XDow</span>
+        <span class="version-tag ltr-isolated" dir="ltr">v6.2.0</span>
+      </div>
+      <div class="header-actions">
+        <button id="btnThemeToggle" class="icon-btn" type="button" title="Toggle theme" aria-label="Toggle Theme">
+          <svg class="theme-icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4.5"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="theme-icon-moon hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+          </svg>
+        </button>
+        <button id="btnLangToggle" class="icon-btn lang-btn" type="button" title="Switch language" aria-label="Switch Language">
+          <span id="langSwitchText">AR</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Minimal Segmented Tabs -->
+    <nav class="segmented-tabs" role="tablist">
+      <button id="tabProfile" class="seg-tab active" type="button" role="tab" data-i18n="tabProfile">Profile</button>
+      <button id="tabBackup" class="seg-tab" type="button" role="tab" data-i18n="tabBackup">Backup</button>
+    </nav>
+
+    <!-- ==================== MODE 1: PROFILE ==================== -->
+    <section id="profileSection" class="mode-section">
+      <!-- Flat Profile Strip -->
+      <div id="profileCard" class="entity-strip">
+        <div class="avatar-box">
+          <img id="profileAvatarImg" src="" alt="Profile Avatar" class="avatar-img hidden">
+          <div id="profileAvatarFallback" class="avatar-fallback">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/>
+              <circle cx="12" cy="7" r="4"/>
+            </svg>
+          </div>
+        </div>
+        <div class="entity-meta">
+          <span id="targetHandle" class="entity-title ltr-isolated" dir="ltr" data-i18n="detectingProfile">Detecting profile...</span>
+          <span id="targetUserId" class="entity-sub ltr-isolated" dir="ltr" data-i18n="scanningTab">Scanning active tab</span>
+        </div>
+        <span id="statusBadge" class="status-badge badge-idle" data-i18n="checking">Checking</span>
+      </div>
+
+      <!-- Compact Alert Banner (hidden by default) -->
+      <div id="notOnTwitterBanner" class="alert-strip hidden">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="alert-icon">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <span class="alert-text" data-i18n-html="profileRequiredDesc">Open any X profile (e.g. <code>x.com/NASA</code>) to download media.</span>
+      </div>
+
+      <!-- Settings List (Single Divided Container) -->
+      <div class="settings-list">
+        <label class="setting-row">
+          <span class="setting-left">
+            <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <path d="M21 15l-5-5L5 21"/>
+            </svg>
+            <span class="setting-label" data-i18n="toggleImagesName">Images</span>
+          </span>
+          <span class="switch-wrap">
+            <input type="checkbox" id="toggleImages" checked>
+            <span class="switch-track"></span>
+          </span>
+        </label>
+
+        <label class="setting-row">
+          <span class="setting-left">
+            <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="14" height="14" rx="2.5"/>
+              <path d="M16 10l6-3v10l-6-3v-4z"/>
+            </svg>
+            <span class="setting-label" data-i18n="toggleVideosName">Videos</span>
+          </span>
+          <span class="switch-wrap">
+            <input type="checkbox" id="toggleVideos" checked>
+            <span class="switch-track"></span>
+          </span>
+        </label>
+
+        <label class="setting-row">
+          <span class="setting-left">
+            <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 2l4 4-4 4"/>
+              <path d="M3 11V9a4 4 0 014-4h14"/>
+              <path d="M7 22l-4-4 4-4"/>
+              <path d="M21 13v2a4 4 0 01-4 4H3"/>
+            </svg>
+            <span class="setting-label" data-i18n="toggleRepostsName">Reposts</span>
+          </span>
+          <span class="switch-wrap">
+            <input type="checkbox" id="toggleReposts" checked>
+            <span class="switch-track"></span>
+          </span>
+        </label>
+
+        <div class="setting-row setting-row-limit">
+          <span class="setting-left">
+            <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 7v5l3 2"/>
+            </svg>
+            <span class="setting-label" data-i18n="toggleLimitName">Max Limit</span>
+          </span>
+          <div class="limit-controls">
+            <input type="number" id="limitInput" class="limit-input ltr-isolated" dir="ltr" min="1" max="50000" placeholder="100" value="100" disabled>
+            <label class="switch-wrap">
+              <input type="checkbox" id="toggleLimit">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== MODE 2: BACKUP ==================== -->
+    <section id="backupSection" class="mode-section hidden">
+      <!-- Flat Account Strip -->
+      <div class="entity-strip">
+        <div class="avatar-box">
+          <img id="backupAvatarImg" src="" alt="Account Avatar" class="avatar-img hidden">
+          <div id="backupAvatarFallback" class="avatar-fallback">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>
+            </svg>
+          </div>
+        </div>
+        <div class="entity-meta">
+          <span class="entity-title" data-i18n="backupTitle">My Account</span>
+          <span class="entity-sub" data-i18n="backupSub">Bookmarks &amp; Likes</span>
+        </div>
+        <span class="status-badge badge-ready" data-i18n="badgeBackup">Session</span>
+      </div>
+
+      <!-- Backup Sources List -->
+      <div class="settings-list">
+        <div class="backup-source-group">
+          <label class="setting-row">
+            <span class="setting-left">
+              <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/>
+              </svg>
+              <span class="setting-label" data-i18n="toggleBookmarksName">Bookmarks</span>
+            </span>
+            <span class="switch-wrap">
+              <input type="checkbox" id="toggleBackupBookmarks" checked>
+              <span class="switch-track"></span>
+            </span>
+          </label>
+          <div id="bookmarksModeRow" class="sub-setting-row">
+            <div class="sub-seg" role="group" aria-label="Bookmarks format">
+              <button id="bookmarksModeMedia" class="sub-seg-btn active" type="button" data-mode="media" data-i18n="modeMedia">Media</button>
+              <button id="bookmarksModeLinks" class="sub-seg-btn" type="button" data-mode="links" data-i18n="modeLinks">Links (.txt)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="backup-source-group">
+          <label class="setting-row">
+            <span class="setting-left">
+              <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>
+              </svg>
+              <span class="setting-label" data-i18n="toggleLikesName">Likes</span>
+            </span>
+            <span class="switch-wrap">
+              <input type="checkbox" id="toggleBackupLikes" checked>
+              <span class="switch-track"></span>
+            </span>
+          </label>
+          <div id="likesModeRow" class="sub-setting-row">
+            <div class="sub-seg" role="group" aria-label="Likes format">
+              <button id="likesModeMedia" class="sub-seg-btn active" type="button" data-mode="media" data-i18n="modeMedia">Media</button>
+              <button id="likesModeLinks" class="sub-seg-btn" type="button" data-mode="links" data-i18n="modeLinks">Links (.txt)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Inline Progress & Compact Stats -->
+    <div class="progress-block">
+      <div class="progress-row">
+        <div class="status-left">
+          <span id="spinnerIcon" class="spinner hidden"></span>
+          <span id="statusMessage" class="status-text" data-i18n="statusReady">Ready</span>
+        </div>
+        <div class="inline-stats ltr-isolated" dir="ltr">
+          <span id="mediaStatsGroup" class="stats-group">
+            <span><strong id="statTotal">0</strong> <span data-i18n="statTotalShort">total</span></span>
+            <span class="stat-sep">&middot;</span>
+            <span><strong id="statImages">0</strong> <span data-i18n="statImagesShort">img</span></span>
+            <span class="stat-sep">&middot;</span>
+            <span><strong id="statVideos">0</strong> <span data-i18n="statVideosShort">vid</span></span>
+          </span>
+          <span id="mixedStatsSep" class="stat-sep hidden">&middot;</span>
+          <span id="linksStatsGroup" class="stats-group hidden">
+            <span><strong id="statLinks">0</strong> <span data-i18n="statLinksShort">links</span></span>
+          </span>
+          <span id="progressPercentage" class="progress-pct hidden">0%</span>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div id="progressBar" class="progress-fill" style="width: 0%;"></div>
+      </div>
+    </div>
+
+    <!-- Thumbnail Preview Stream (shown only while buffering) -->
+    <div id="previewSection" class="preview-section hidden">
+      <div class="preview-header">
+        <span data-i18n="recentBuffered">Buffered</span>
+        <span id="previewCount" class="ltr-isolated" dir="ltr">0</span>
+      </div>
+      <div id="thumbnailGrid" class="thumbnail-grid"></div>
+    </div>
+
+    <!-- High-Contrast Primary CTA & Target Line -->
+    <div class="cta-block">
+      <button id="btnDownload" class="btn btn-primary" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span id="btnDownloadText" data-i18n="btnDownload">Download Media (Single ZIP)</span>
+      </button>
+
+      <button id="btnStartBackup" class="btn btn-primary hidden" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span id="btnStartBackupText" data-i18n="btnStartBackup">Start Backup (Single ZIP)</span>
+      </button>
+
+      <button id="btnCancel" class="btn btn-cancel hidden" type="button">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+        <span data-i18n="btnCancel">Cancel</span>
+      </button>
+
+      <div id="destFolderText" class="target-line ltr-isolated" dir="ltr">[Handle]_Media.zip</div>
+    </div>
+
+    <!-- Ultra-Clean Single-Row Footer -->
+    <footer class="footer">
+      <span class="footer-credit" data-i18n="creatorText">by n10s_exe</span>
+      <div class="footer-links">
+        <a href="https://x.com/n10s_exe" id="linkFollowX" class="ghost-link" title="Follow @n10s_exe on X" aria-label="X">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+          </svg>
+        </a>
+        <a href="https://github.com/n10s-exe" id="linkGithub" class="ghost-link" title="GitHub @n10s-exe" aria-label="GitHub">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+        </a>
+        <button id="btnDonateBnb" class="support-pill" type="button" title="Copy BNB Smart Chain (BEP20): 0x6D6637cbea1618AeBc626Bb3eBFa623fD55639C1">
+          <span id="supportBtnText" data-i18n="btnSupportDev">Support (BNB)</span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

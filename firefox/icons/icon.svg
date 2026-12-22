@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Pure Black Squircle Base with Subtle Inner Hairline Border -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="#000000" />
+  <rect x="21" y="21" width="470" height="470" rx="111" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="10" />
+
+  <!-- Bold X-Identity Split-Stroke Mark -->
+  <!-- Cross Diagonal (Top-Right to Bottom-Left) -->
+  <polygon points="356,92 404,92 156,340 108,340" fill="#FFFFFF" />
+  <!-- Main Split-Stroke Diagonal (Top-Left to Bottom-Right) -->
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M108,92 H204 L404,340 H308 Z M152,118 H184 L360,314 H328 Z" />
+
+  <!-- Integrated Minimal Downward Download Chevron -->
+  <polygon points="196,374 218,352 256,390 294,352 316,374 256,434" fill="#FFFFFF" />
+</svg>

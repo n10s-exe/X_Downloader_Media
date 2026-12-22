@@ -1,0 +1,65 @@
+{
+  "manifest_version": 3,
+  "name": "XDow",
+  "version": "6.2.0",
+  "description": "Ultra-premium media archiver for Twitter/X profiles and personal account backups. Downloads original photos, highest bitrate MP4 videos, and exports Bookmarks/Likes as media or clean .txt link lists.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "xdow@n10s-exe.github.io",
+      "strict_min_version": "115.0"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "cookies",
+    "downloads",
+    "activeTab",
+    "tabs",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*.twitter.com/*",
+    "*://*.x.com/*",
+    "*://*.twimg.com/*",
+    "*://pbs.twimg.com/*",
+    "*://video.twimg.com/*"
+  ],
+  "background": {
+    "scripts": [
+      "lib/jszip.min.js",
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "XDow",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.twitter.com/*",
+        "*://*.x.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["inject.js"],
+      "matches": [
+        "*://*.x.com/*",
+        "*://*.twitter.com/*"
+      ]
+    }
+  ]
+}
