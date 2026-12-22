@@ -213,10 +213,14 @@
     return null;
   }
 
+  // Cache of users intercepted from GraphQL responses by inject.js
+  const interceptedUsers = {};
+
   function getProfileContext() {
     const handle = extractProfileHandle();
-    const userId = extractUserIdFromDOM();
-    const avatarUrl = extractAvatarUrlFromDOM();
+    const cachedUser = handle ? interceptedUsers[handle.toLowerCase()] : null;
+    const userId = extractUserIdFromDOM() || cachedUser?.userId || null;
+    const avatarUrl = extractAvatarUrlFromDOM() || (cachedUser?.avatarUrl ? upgradeAvatarUrl(cachedUser.avatarUrl) : null);
     const loggedInAvatarUrl = extractLoggedInUserAvatarFromDOM();
 
     // Cache logged-in avatar if found
@@ -236,7 +240,7 @@
     };
   }
 
-  // Forward intercepted queries from inject.js to background
+  // Forward intercepted queries and resolved users from inject.js to background
   window.addEventListener('message', (event) => {
     if (
       event.source === window &&
@@ -245,12 +249,17 @@
     ) {
       const payload = event.data.data;
       if (payload) {
+        if (payload.resolvedUsers && typeof payload.resolvedUsers === 'object') {
+          Object.assign(interceptedUsers, payload.resolvedUsers);
+        }
         try {
           chrome.runtime.sendMessage({
             action: 'STORE_INTERCEPTED_CREDENTIALS',
             payload: {
+              bearerToken: payload.bearerToken,
               queryIds: payload.queryIds,
-              features: payload.features
+              features: payload.features,
+              resolvedUsers: payload.resolvedUsers
             }
           });
         } catch (e) {}

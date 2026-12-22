@@ -17,8 +17,37 @@
     clientTransactionId: null,
     activeUser: null,
     queryIds: {},
-    features: null
+    features: null,
+    resolvedUsers: {}
   };
+
+  function captureUserFromGraphQLPayload(json) {
+    try {
+      const userResult = json?.data?.user?.result;
+      if (!userResult) return false;
+      const restId = userResult.rest_id;
+      const screenName =
+        userResult.legacy?.screen_name ||
+        userResult.core?.screen_name;
+      const avatarUrl =
+        userResult.avatar?.imageURL ||
+        userResult.legacy?.profile_image_url_https ||
+        null;
+      if (restId && screenName) {
+        const key = String(screenName).toLowerCase();
+        const prev = sessionStore.resolvedUsers[key];
+        if (!prev || prev.userId !== String(restId) || (avatarUrl && prev.avatarUrl !== avatarUrl)) {
+          sessionStore.resolvedUsers[key] = {
+            userId: String(restId),
+            screenName: String(screenName),
+            avatarUrl: avatarUrl
+          };
+          return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
 
   function notifyContentScript(type, data) {
     try {
@@ -79,10 +108,11 @@
   // 2. Fetch Interceptor
   const originalFetch = window.fetch;
   window.fetch = async function (...args) {
+    let url = null;
     try {
       const resource = args[0];
       const config = args[1] || {};
-      const url = typeof resource === 'string' ? resource : resource?.url;
+      url = typeof resource === 'string' ? resource : resource?.url;
 
       if (url && (url.includes('/i/api/') || url.includes('/graphql/'))) {
         inspectHeadersAndUrl(url, config.headers);
@@ -90,12 +120,23 @@
     } catch (e) {
       // Pass-through
     }
-    return originalFetch.apply(this, args);
+    const response = await originalFetch.apply(this, args);
+    try {
+      if (url && url.includes('/UserByScreenName') && response && response.ok) {
+        response.clone().json().then((json) => {
+          if (captureUserFromGraphQLPayload(json)) {
+            notifyContentScript('USER_RESOLVED', sessionStore);
+          }
+        }).catch(() => {});
+      }
+    } catch (e) {}
+    return response;
   };
 
   // 3. XMLHttpRequest Interceptor
   const originalOpen = XMLHttpRequest.prototype.open;
   const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+  const originalSend = XMLHttpRequest.prototype.send;
 
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
     this.__reqUrl = url;
@@ -114,6 +155,24 @@
       }
     }
     return originalSetRequestHeader.call(this, header, value);
+  };
+
+  XMLHttpRequest.prototype.send = function (...args) {
+    try {
+      if (this.__reqUrl && this.__reqUrl.includes('/UserByScreenName')) {
+        this.addEventListener('load', function () {
+          try {
+            if (this.status >= 200 && this.status < 300 && this.responseText) {
+              const json = JSON.parse(this.responseText);
+              if (captureUserFromGraphQLPayload(json)) {
+                notifyContentScript('USER_RESOLVED', sessionStore);
+              }
+            }
+          } catch (e) {}
+        });
+      }
+    } catch (e) {}
+    return originalSend.apply(this, args);
   };
 
   // Helper to extract credentials, query IDs, and features from requests

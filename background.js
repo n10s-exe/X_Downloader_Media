@@ -96,10 +96,12 @@ const GRAPHQL_FEATURES = {
 // Global Job State
 let jobState = {
   jobType: 'profile', // 'profile' | 'backup'
-  status: 'idle', // 'idle' | 'resolving' | 'fetching' | 'buffering' | 'zipping' | 'completed' | 'paused' | 'error'
+  downloadMode: 'zip', // 'zip' | 'single'
+  status: 'idle', // 'idle' | 'resolving' | 'fetching' | 'buffering' | 'zipping' | 'downloading' | 'completed' | 'paused' | 'error'
   handle: '',
   twitterHandle: '',
   backupFilename: 'My_Account_Backup.zip',
+  outputFilename: '',
   userId: '',
   avatarUrl: '',
   totalFound: 0,
@@ -111,11 +113,80 @@ let jobState = {
   currentCursor: null,
   recentThumbnails: [],
   errorMessage: null,
+  errorCode: null,
   logMessage: 'Ready to download'
 };
 
 let abortRequested = false;
-let dynamicConfig = { queryIds: {}, features: null };
+let dynamicConfig = { bearerToken: null, queryIds: {}, features: null, resolvedUsers: {} };
+
+function createTypedError(message, code) {
+  const err = new Error(message);
+  err.code = code || 'UNKNOWN';
+  return err;
+}
+
+function isNetworkError(err) {
+  if (!err) return false;
+  return (
+    err instanceof TypeError ||
+    /failed to fetch|networkerror|network request failed|load failed|err_internet_disconnected/i.test(
+      err.message || ''
+    )
+  );
+}
+
+// Track active Blob URL downloads so we can revoke URLs & close offscreen doc immediately on completion
+const activeBlobDownloads = new Map();
+
+async function closeOffscreenIfIdle() {
+  if (!chrome.offscreen || typeof chrome.offscreen.closeDocument !== 'function') return;
+  for (const entry of activeBlobDownloads.values()) {
+    if (entry.isOffscreen) return; // Still an active offscreen download
+  }
+  try {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT']
+    }).catch(() => []);
+    if (existing.length > 0) {
+      await chrome.offscreen.closeDocument();
+    }
+  } catch (e) {}
+}
+
+function cleanupBlobDownload(downloadId) {
+  const entry = activeBlobDownloads.get(downloadId);
+  if (!entry) return;
+  activeBlobDownloads.delete(downloadId);
+  if (entry.timer) clearTimeout(entry.timer);
+
+  if (entry.isOffscreen) {
+    if (entry.blobUrl) {
+      chrome.runtime.sendMessage({
+        target: 'offscreen',
+        action: 'REVOKE_BLOB_URL',
+        blobUrl: entry.blobUrl
+      }).catch(() => {});
+    }
+    setTimeout(() => {
+      closeOffscreenIfIdle();
+    }, 500);
+  } else if (entry.blobUrl) {
+    try {
+      URL.revokeObjectURL(entry.blobUrl);
+    } catch (e) {}
+  }
+}
+
+chrome.downloads.onChanged.addListener((delta) => {
+  if (!delta || typeof delta.id !== 'number') return;
+  if (
+    delta.state &&
+    (delta.state.current === 'complete' || delta.state.current === 'interrupted')
+  ) {
+    cleanupBlobDownload(delta.id);
+  }
+});
 
 function saveState() {
   chrome.storage.local.set({ savedJobState: jobState });
@@ -170,65 +241,65 @@ function upgradeAvatarUrl(url) {
 }
 
 /**
- * Extracts active session cookies (ct0, auth_token, twid) using chrome.cookies.get.
+ * Extracts active session cookies (ct0, auth_token, twid) across both x.com and twitter.com,
+ * keeping cookies paired with their matching origin whenever possible.
  */
 async function extractSessionCookies() {
-  let ct0 = null;
-  let authToken = null;
-  let twid = null;
-  let baseUrl = 'https://x.com';
+  async function readDomainCookies(domain) {
+    const url = `https://${domain}`;
+    let ct0 = null;
+    let authToken = null;
+    let twid = null;
 
-  // 1. Try x.com
-  try {
-    const c1 = await chrome.cookies.get({ url: 'https://x.com', name: 'ct0' });
-    const c2 = await chrome.cookies.get({ url: 'https://x.com', name: 'auth_token' });
-    const c3 = await chrome.cookies.get({ url: 'https://x.com', name: 'twid' });
-    if (c1 && c1.value) ct0 = c1.value;
-    if (c2 && c2.value) {
-      authToken = c2.value;
-      baseUrl = 'https://x.com';
-    }
-    if (c3 && c3.value) twid = c3.value;
-  } catch (e) {}
-
-  // 2. Try twitter.com
-  if (!ct0 || !authToken || !twid) {
     try {
-      const c1 = await chrome.cookies.get({ url: 'https://twitter.com', name: 'ct0' });
-      const c2 = await chrome.cookies.get({ url: 'https://twitter.com', name: 'auth_token' });
-      const c3 = await chrome.cookies.get({ url: 'https://twitter.com', name: 'twid' });
-      if (c1 && c1.value && !ct0) ct0 = c1.value;
-      if (c2 && c2.value && !authToken) {
-        authToken = c2.value;
-        baseUrl = 'https://twitter.com';
-      }
-      if (c3 && c3.value && !twid) twid = c3.value;
+      const [c1, c2, c3] = await Promise.all([
+        chrome.cookies.get({ url, name: 'ct0' }).catch(() => null),
+        chrome.cookies.get({ url, name: 'auth_token' }).catch(() => null),
+        chrome.cookies.get({ url, name: 'twid' }).catch(() => null)
+      ]);
+      if (c1?.value) ct0 = c1.value;
+      if (c2?.value) authToken = c2.value;
+      if (c3?.value) twid = c3.value;
     } catch (e) {}
-  }
 
-  // 3. Fallback: domain search with chrome.cookies.getAll
-  if (!ct0 || !authToken || !twid) {
-    for (const domain of ['x.com', 'twitter.com']) {
+    if (!ct0 || !authToken || !twid) {
       try {
         const all = await chrome.cookies.getAll({ domain });
         for (const c of all) {
-          if (c.name === 'ct0' && !ct0) ct0 = c.value;
-          if (c.name === 'auth_token' && !authToken) {
-            authToken = c.value;
-            baseUrl = `https://${domain}`;
-          }
-          if (c.name === 'twid' && !twid) twid = c.value;
+          if (c.name === 'ct0' && !ct0 && c.value) ct0 = c.value;
+          if (c.name === 'auth_token' && !authToken && c.value) authToken = c.value;
+          if (c.name === 'twid' && !twid && c.value) twid = c.value;
         }
       } catch (e) {}
     }
+
+    return { ct0, authToken, twid, baseUrl: url };
   }
 
-  return { ct0, authToken, twid, baseUrl };
+  // 1. Prefer x.com when both ct0 and auth_token are present on x.com
+  const xSession = await readDomainCookies('x.com');
+  if (xSession.ct0 && xSession.authToken) {
+    return xSession;
+  }
+
+  // 2. Next prefer twitter.com when both ct0 and auth_token are present on twitter.com
+  const twSession = await readDomainCookies('twitter.com');
+  if (twSession.ct0 && twSession.authToken) {
+    return twSession;
+  }
+
+  // 3. Fallback: merge whatever partial cookies exist across both domains
+  return {
+    ct0: xSession.ct0 || twSession.ct0 || null,
+    authToken: xSession.authToken || twSession.authToken || null,
+    twid: xSession.twid || twSession.twid || null,
+    baseUrl: xSession.authToken || xSession.ct0 ? 'https://x.com' : 'https://twitter.com'
+  };
 }
 
 function buildApiHeaders(ct0) {
   return {
-    'authorization': TWITTER_BEARER_TOKEN,
+    'authorization': dynamicConfig.bearerToken || TWITTER_BEARER_TOKEN,
     'x-csrf-token': ct0,
     'x-twitter-auth-type': 'OAuth2Session',
     'x-twitter-active-user': 'yes',
@@ -367,50 +438,137 @@ async function getAuthenticatedUser(session) {
 
 /**
  * Resolves Twitter numeric user ID from screen name (handle).
+ * Order:
+ *   0. Intercepted GraphQL cache from inject.js (instant, zero network calls)
+ *   1. GraphQL UserByScreenName (with live intercepted queryId first, then fallbacks)
+ *   2. Legacy REST v1.1 users/show.json fallback (non-fatal on 403/404)
+ * Never falsely reports AUTH_EXPIRED unless X explicitly returns 401 (or 403 across all GraphQL calls).
  */
 async function resolveUserId(handle, session) {
+  const normalizedHandle = String(handle || '').replace(/^@+/, '').trim();
+  const cached = dynamicConfig.resolvedUsers[normalizedHandle.toLowerCase()];
+  if (cached && cached.userId) {
+    const avatar = cached.avatarUrl ? upgradeAvatarUrl(cached.avatarUrl) : null;
+    if (avatar && !jobState.avatarUrl) jobState.avatarUrl = avatar;
+    return { userId: cached.userId, avatarUrl: avatar };
+  }
+
   const headers = buildApiHeaders(session.ct0);
+  let lastError = null;
+  let lastHttpStatus = null;
+  let gqlAttempted = 0;
+  let gqlForbiddenCount = 0;
 
-  // Method 1: REST 1.1 users/show.json
-  try {
-    const url = `${session.baseUrl}/1.1/users/show.json?screen_name=${encodeURIComponent(handle)}`;
-    const resp = await fetch(url, { method: 'GET', headers, credentials: 'include' });
-    if (resp.ok) {
-      const data = await resp.json();
-      if (data.id_str) {
-        if (data.profile_image_url_https && !jobState.avatarUrl) {
-          jobState.avatarUrl = upgradeAvatarUrl(data.profile_image_url_https);
-        }
-        return data.id_str;
-      }
-    }
-  } catch (err) {}
-
-  // Method 2: GraphQL UserByScreenName
-  const queryIds = [dynamicConfig.queryIds['UserByScreenName'], ...USER_BY_SCREEN_NAME_QUERY_IDS].filter(Boolean);
-  const variables = { screen_name: handle, withSafetyModeUserFields: true };
+  // Method 1 (Primary): GraphQL UserByScreenName
+  const queryIds = Array.from(
+    new Set([dynamicConfig.queryIds['UserByScreenName'], ...USER_BY_SCREEN_NAME_QUERY_IDS].filter(Boolean))
+  );
+  const variables = { screen_name: normalizedHandle, withSafetyModeUserFields: true };
   const features = dynamicConfig.features || GRAPHQL_FEATURES;
 
   for (const qId of queryIds) {
+    gqlAttempted++;
     try {
       const gqlUrl = `${session.baseUrl}/i/api/graphql/${qId}/UserByScreenName?variables=${encodeURIComponent(
         JSON.stringify(variables)
       )}&features=${encodeURIComponent(JSON.stringify(features))}`;
       const resp = await fetch(gqlUrl, { method: 'GET', headers, credentials: 'include' });
+      lastHttpStatus = resp.status;
+
+      if (resp.status === 401) {
+        throw createTypedError('HTTP 401: Authentication expired. Please log into X/Twitter and refresh.', 'AUTH_EXPIRED');
+      }
+      if (resp.status === 429) {
+        throw createTypedError('HTTP 429: Rate limit reached. Please wait ~15 minutes and try again.', 'RATE_LIMIT');
+      }
+      if (resp.status === 403) {
+        gqlForbiddenCount++;
+        console.warn(`[TwitterDownloader] UserByScreenName (${qId}) returned HTTP 403`);
+        lastError = new Error(`HTTP 403 from UserByScreenName (${qId})`);
+        continue;
+      }
+      if (resp.status === 404 || resp.status === 400) {
+        console.warn(`[TwitterDownloader] UserByScreenName (${qId}) returned HTTP ${resp.status}`);
+        lastError = new Error(`HTTP ${resp.status} from UserByScreenName (${qId})`);
+        continue;
+      }
       if (resp.ok) {
         const json = await resp.json();
         const userResult = json?.data?.user?.result;
         const userId = userResult?.rest_id;
         const rawAvatar = userResult?.legacy?.profile_image_url_https || userResult?.avatar?.imageURL;
-        if (rawAvatar && !jobState.avatarUrl) {
-          jobState.avatarUrl = upgradeAvatarUrl(rawAvatar);
+        const avatar = rawAvatar ? upgradeAvatarUrl(rawAvatar) : null;
+        if (avatar && !jobState.avatarUrl) {
+          jobState.avatarUrl = avatar;
         }
-        if (userId) return userId;
+        if (userId) {
+          dynamicConfig.resolvedUsers[normalizedHandle.toLowerCase()] = {
+            userId: String(userId),
+            screenName: normalizedHandle,
+            avatarUrl: avatar
+          };
+          return { userId: String(userId), avatarUrl: avatar };
+        }
+        if (json?.errors?.length) {
+          const msg = json.errors[0].message || 'GraphQL error';
+          console.warn(`[TwitterDownloader] UserByScreenName (${qId}) GraphQL error:`, msg);
+          lastError = new Error(`GraphQL: ${msg}`);
+        }
+      } else {
+        lastError = new Error(`HTTP ${resp.status}: ${resp.statusText}`);
       }
-    } catch (e) {}
+    } catch (err) {
+      if (err.code === 'AUTH_EXPIRED' || err.code === 'RATE_LIMIT') throw err;
+      if (isNetworkError(err)) {
+        throw createTypedError('Network error while contacting X/Twitter. Check your connection.', 'NETWORK_ERROR');
+      }
+      console.warn(`[TwitterDownloader] UserByScreenName (${qId}) error:`, err);
+      lastError = err;
+    }
   }
 
-  throw new Error(`Unable to resolve user ID for @${handle}. Refresh the profile tab to reload.`);
+  // Method 2 (Fallback): REST 1.1 users/show.json (non-fatal on 403/404 since X deprecated v1.1)
+  const restEndpoints = [
+    `${session.baseUrl}/i/api/1.1/users/show.json?screen_name=${encodeURIComponent(normalizedHandle)}`,
+    `${session.baseUrl}/1.1/users/show.json?screen_name=${encodeURIComponent(normalizedHandle)}`
+  ];
+  for (const url of restEndpoints) {
+    try {
+      const resp = await fetch(url, { method: 'GET', headers, credentials: 'include' });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data.id_str) {
+          const avatar = data.profile_image_url_https ? upgradeAvatarUrl(data.profile_image_url_https) : null;
+          if (avatar && !jobState.avatarUrl) {
+            jobState.avatarUrl = avatar;
+          }
+          dynamicConfig.resolvedUsers[normalizedHandle.toLowerCase()] = {
+            userId: String(data.id_str),
+            screenName: normalizedHandle,
+            avatarUrl: avatar
+          };
+          return { userId: String(data.id_str), avatarUrl: avatar };
+        }
+      }
+    } catch (err) {
+      if (isNetworkError(err)) {
+        throw createTypedError('Network error while contacting X/Twitter. Check your connection.', 'NETWORK_ERROR');
+      }
+    }
+  }
+
+  if (gqlAttempted > 0 && gqlForbiddenCount === gqlAttempted) {
+    throw createTypedError(
+      'HTTP 403: X rejected GraphQL UserByScreenName request. Refresh the X tab or re-login.',
+      'AUTH_EXPIRED'
+    );
+  }
+
+  const detail = lastError?.message || (lastHttpStatus ? `HTTP ${lastHttpStatus}` : 'Unknown error');
+  throw createTypedError(
+    `Could not resolve @${normalizedHandle} (${detail}).`,
+    'RESOLVE_FAILED'
+  );
 }
 
 /**
@@ -487,10 +645,14 @@ function extractMediaFromTweet(tweet, isRepost = false, options = {}) {
       if (!rawUrl) continue;
 
       const orig = toOriginalQualityUrl(rawUrl);
-      const filename = `${prefix}_img_${orig.baseId}.${orig.format}`;
+      const mediaId = item.id_str || orig.baseId || `${tweetId}_${i + 1}`;
+      const ext = orig.format || 'jpg';
+      const filename = `${prefix}_img_${orig.baseId}.${ext}`;
 
       mediaList.push({
         id: `${tweetId}_img_${i}`,
+        mediaId: mediaId,
+        ext: ext,
         type: 'image',
         originalUrl: orig.url,
         thumbnailUrl: orig.url,
@@ -513,6 +675,8 @@ function extractMediaFromTweet(tweet, isRepost = false, options = {}) {
 
       mediaList.push({
         id: `${tweetId}_vid_${i}`,
+        mediaId: mediaId,
+        ext: 'mp4',
         type: 'video',
         originalUrl: bestVideoUrl,
         thumbnailUrl: posterUrl,
@@ -640,9 +804,16 @@ async function fetchUserMediaPage(userId, cursor, session, options) {
         credentials: 'include'
       });
 
-      if (resp.status === 401) throw new Error('Authentication expired (401). Please re-login.');
-      if (resp.status === 429) throw new Error('Rate limit reached (429). Reset in 15 minutes.');
-      if (resp.status === 404 || resp.status === 400) continue;
+      if (resp.status === 401) {
+        throw createTypedError('HTTP 401: Authentication expired. Please re-login to X/Twitter.', 'AUTH_EXPIRED');
+      }
+      if (resp.status === 429) {
+        throw createTypedError('HTTP 429: Rate limit reached. Please wait ~15 minutes and try again.', 'RATE_LIMIT');
+      }
+      if (resp.status === 403 || resp.status === 404 || resp.status === 400) {
+        lastError = new Error(`HTTP ${resp.status} from UserMedia (${qId})`);
+        continue;
+      }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
 
       const json = await resp.json();
@@ -654,8 +825,11 @@ async function fetchUserMediaPage(userId, cursor, session, options) {
 
       return parseUserMediaResponse(json, options);
     } catch (err) {
+      if (err.code === 'AUTH_EXPIRED' || err.code === 'RATE_LIMIT') throw err;
+      if (isNetworkError(err)) {
+        throw createTypedError('Network error while scanning X/Twitter. Check your internet connection.', 'NETWORK_ERROR');
+      }
       lastError = err;
-      if (err.message.includes('401') || err.message.includes('429')) throw err;
     }
   }
 
@@ -690,9 +864,16 @@ async function fetchBookmarksPage(cursor, session, options) {
         credentials: 'include'
       });
 
-      if (resp.status === 401) throw new Error('Authentication expired (401). Please re-login.');
-      if (resp.status === 429) throw new Error('Rate limit reached (429). Reset in 15 minutes.');
-      if (resp.status === 404 || resp.status === 400) continue;
+      if (resp.status === 401) {
+        throw createTypedError('HTTP 401: Authentication expired. Please re-login to X/Twitter.', 'AUTH_EXPIRED');
+      }
+      if (resp.status === 429) {
+        throw createTypedError('HTTP 429: Rate limit reached. Please wait ~15 minutes and try again.', 'RATE_LIMIT');
+      }
+      if (resp.status === 403 || resp.status === 404 || resp.status === 400) {
+        lastError = new Error(`HTTP ${resp.status} from Bookmarks (${qId})`);
+        continue;
+      }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
 
       const json = await resp.json();
@@ -704,8 +885,11 @@ async function fetchBookmarksPage(cursor, session, options) {
 
       return parseUserMediaResponse(json, options);
     } catch (err) {
+      if (err.code === 'AUTH_EXPIRED' || err.code === 'RATE_LIMIT') throw err;
+      if (isNetworkError(err)) {
+        throw createTypedError('Network error while scanning Bookmarks. Check your internet connection.', 'NETWORK_ERROR');
+      }
       lastError = err;
-      if (err.message.includes('401') || err.message.includes('429')) throw err;
     }
   }
 
@@ -746,9 +930,16 @@ async function fetchLikesPage(userId, cursor, session, options) {
           credentials: 'include'
         });
 
-        if (resp.status === 401) throw new Error('Authentication expired (401). Please re-login.');
-        if (resp.status === 429) throw new Error('Rate limit reached (429). Reset in 15 minutes.');
-        if (resp.status === 404 || resp.status === 400) continue;
+        if (resp.status === 401) {
+          throw createTypedError('HTTP 401: Authentication expired. Please re-login to X/Twitter.', 'AUTH_EXPIRED');
+        }
+        if (resp.status === 429) {
+          throw createTypedError('HTTP 429: Rate limit reached. Please wait ~15 minutes and try again.', 'RATE_LIMIT');
+        }
+        if (resp.status === 403 || resp.status === 404 || resp.status === 400) {
+          lastError = new Error(`HTTP ${resp.status} from ${opName} (${qId})`);
+          continue;
+        }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
 
         const json = await resp.json();
@@ -760,8 +951,11 @@ async function fetchLikesPage(userId, cursor, session, options) {
 
         return parseUserMediaResponse(json, options);
       } catch (err) {
+        if (err.code === 'AUTH_EXPIRED' || err.code === 'RATE_LIMIT') throw err;
+        if (isNetworkError(err)) {
+          throw createTypedError('Network error while scanning Likes. Check your internet connection.', 'NETWORK_ERROR');
+        }
         lastError = err;
-        if (err.message.includes('401') || err.message.includes('429')) throw err;
       }
     }
   }
@@ -770,7 +964,59 @@ async function fetchLikesPage(userId, cursor, session, options) {
 }
 
 /**
- * Triggers ZIP download using dynamic file naming.
+ * Builds a clean filename for direct single-file downloads (bypassing JSZip).
+ */
+function buildSingleFilename(mediaItem, mode, handle) {
+  const cleanMediaId =
+    String(mediaItem.mediaId || mediaItem.tweetId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '') ||
+    String(Date.now());
+  const cleanExt =
+    String(mediaItem.ext || (mediaItem.type === 'video' ? 'mp4' : 'jpg'))
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toLowerCase() || (mediaItem.type === 'video' ? 'mp4' : 'jpg');
+
+  if (mode === 'backup') {
+    return `My_Account_Backup_${cleanMediaId}.${cleanExt}`;
+  }
+
+  const cleanHandle =
+    String(handle || jobState.handle || 'Twitter')
+      .trim()
+      .replace(/^@+/, '')
+      .replace(/[^a-zA-Z0-9_]/g, '') || 'Twitter';
+
+  return `${cleanHandle}_${cleanMediaId}.${cleanExt}`;
+}
+
+/**
+ * Downloads a single media item directly via chrome.downloads.download (no JSZip).
+ */
+async function triggerDirectFileDownload(mediaItem, filename) {
+  currentDownloadFilename = filename;
+
+  return new Promise((resolve, reject) => {
+    chrome.downloads.download(
+      {
+        url: mediaItem.originalUrl,
+        filename: filename,
+        conflictAction: 'uniquify',
+        saveAs: true
+      },
+      (downloadId) => {
+        if (chrome.runtime.lastError) {
+          currentDownloadFilename = null;
+          reject(new Error(chrome.runtime.lastError.message));
+        } else {
+          currentDownloadId = downloadId;
+          resolve(downloadId);
+        }
+      }
+    );
+  });
+}
+
+/**
+ * Triggers ZIP download using dynamic file naming and leak-free Blob/offscreen cleanup.
  */
 async function triggerZipDownload(zipUint8Array, zipFilename, twitterHandle) {
   const cleanTwitterHandle = String(
@@ -790,28 +1036,39 @@ async function triggerZipDownload(zipUint8Array, zipFilename, twitterHandle) {
       const zipBlob = new Blob([zipUint8Array], { type: 'application/zip' });
       const zipBlobUrl = URL.createObjectURL(zipBlob);
 
-      await new Promise((resolve, reject) => {
-        chrome.downloads.download(
-          {
-            url: zipBlobUrl,
-            filename: finalFilename,
-            conflictAction: 'uniquify',
-            saveAs: true
-          },
-          (downloadId) => {
-            if (chrome.runtime.lastError) {
-              reject(new Error(chrome.runtime.lastError.message));
-            } else {
-              currentDownloadId = downloadId;
-              directBlobSuccess = true;
-              setTimeout(() => {
-                try { URL.revokeObjectURL(zipBlobUrl); } catch (e) {}
-              }, 120000);
-              resolve(downloadId);
+      try {
+        await new Promise((resolve, reject) => {
+          chrome.downloads.download(
+            {
+              url: zipBlobUrl,
+              filename: finalFilename,
+              conflictAction: 'uniquify',
+              saveAs: true
+            },
+            (downloadId) => {
+              if (chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message));
+              } else {
+                currentDownloadId = downloadId;
+                directBlobSuccess = true;
+                const safetyTimer = setTimeout(() => {
+                  cleanupBlobDownload(downloadId);
+                }, 60000);
+                activeBlobDownloads.set(downloadId, {
+                  blobUrl: zipBlobUrl,
+                  isOffscreen: false,
+                  timer: safetyTimer
+                });
+                resolve(downloadId);
+              }
             }
-          }
-        );
-      });
+          );
+        });
+      } catch (downloadErr) {
+        // Immediately revoke Blob URL if download call failed
+        try { URL.revokeObjectURL(zipBlobUrl); } catch (e) {}
+        throw downloadErr;
+      }
     }
   } catch (err) {
     console.debug('[TwitterDownloader] Service worker direct blob URL not available, trying offscreen:', err);
@@ -846,10 +1103,28 @@ async function triggerZipDownload(zipUint8Array, zipFilename, twitterHandle) {
 
       if (res && res.ok) {
         offscreenSuccess = true;
-        if (res.downloadId) currentDownloadId = res.downloadId;
+        if (typeof res.downloadId === 'number') {
+          currentDownloadId = res.downloadId;
+          const safetyTimer = setTimeout(() => {
+            cleanupBlobDownload(res.downloadId);
+          }, 60000);
+          activeBlobDownloads.set(res.downloadId, {
+            blobUrl: res.blobUrl || null,
+            isOffscreen: true,
+            timer: safetyTimer
+          });
+        } else {
+          // Anchor fallback used inside offscreen; close offscreen doc after anchor cleanup completes
+          setTimeout(() => {
+            closeOffscreenIfIdle();
+          }, 16000);
+        }
+      } else {
+        await closeOffscreenIfIdle();
       }
     } catch (e) {
       console.warn('[TwitterDownloader] Offscreen download failed, using Data URL fallback:', e);
+      await closeOffscreenIfIdle();
     }
   }
 
@@ -955,13 +1230,16 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
     },
     userOptions
   );
+  options.maxLimitCount = Math.max(1, parseInt(options.maxLimitCount, 10) || 100);
 
   jobState = {
     jobType: 'profile',
+    downloadMode: options.maxLimitEnabled && options.maxLimitCount === 1 ? 'single' : 'zip',
     status: 'resolving',
     handle: cleanTwitterHandle,
     twitterHandle: cleanTwitterHandle,
     backupFilename: `${cleanTwitterHandle}_Media.zip`,
+    outputFilename: '',
     userId: existingUserId || '',
     avatarUrl: avatarUrl || jobState.avatarUrl || '',
     totalFound: 0,
@@ -973,17 +1251,26 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
     currentCursor: null,
     recentThumbnails: [],
     errorMessage: null,
+    errorCode: null,
     logMessage: 'Extracting active session credentials...'
   };
   broadcastState();
 
   try {
     const session = await extractSessionCookies();
-    if (!session.ct0) throw new Error("Missing 'ct0' CSRF cookie. Please log into Twitter/X.");
-    if (!session.authToken) throw new Error("Missing 'auth_token' cookie. Please log into Twitter/X.");
+    if (!session.ct0) {
+      throw createTypedError("Missing 'ct0' CSRF cookie. Please log into Twitter/X.", 'AUTH_EXPIRED');
+    }
+    if (!session.authToken) {
+      throw createTypedError("Missing 'auth_token' cookie. Please log into Twitter/X.", 'AUTH_EXPIRED');
+    }
 
     if (!jobState.userId) {
-      jobState.userId = await resolveUserId(cleanTwitterHandle, session);
+      const resolved = await resolveUserId(cleanTwitterHandle, session);
+      jobState.userId = resolved.userId;
+      if (resolved.avatarUrl && !jobState.avatarUrl) {
+        jobState.avatarUrl = resolved.avatarUrl;
+      }
     }
 
     jobState.status = 'fetching';
@@ -1068,42 +1355,89 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
 
     if (allMedia.length === 0) {
       jobState.status = 'completed';
+      jobState.errorCode = 'NO_MEDIA';
+      jobState.outputFilename = '';
       broadcastState(`Scan complete: No matching media found for @${cleanTwitterHandle} with current filters.`);
       return;
     }
 
-    // STEP 2: Buffer ALL media files into single JSZip instance
-    const zip = new JSZip();
-    jobState.status = 'buffering';
-    broadcastState(`Buffering all ${allMedia.length} media files into RAM...`);
+    // SMART SINGLE-FILE PATH: Bypass JSZip completely when strictly 1 item is extracted
+    if (allMedia.length === 1) {
+      const singleItem = allMedia[0];
+      const singleFilename = buildSingleFilename(singleItem, 'profile', cleanTwitterHandle);
 
-    await bufferAllMediaIntoZip(allMedia, zip);
+      jobState.downloadMode = 'single';
+      jobState.outputFilename = singleFilename;
+      jobState.status = 'downloading';
+      jobState.totalBuffered = 1;
+      jobState.zipProgress = 100;
 
-    if (abortRequested) {
-      zip.clear();
-      jobState.status = 'idle';
-      broadcastState('Job cancelled.');
+      if (singleItem.thumbnailUrl) {
+        jobState.recentThumbnails = [
+          {
+            id: singleItem.id,
+            url: singleItem.thumbnailUrl,
+            filename: singleFilename,
+            type: singleItem.type
+          }
+        ];
+      }
+
+      broadcastState(`Downloading direct file: ${singleFilename}...`);
+      await triggerDirectFileDownload(singleItem, singleFilename);
+
+      jobState.status = 'completed';
+      broadcastState(`Done! Downloaded direct file '${singleFilename}' (No ZIP needed).`);
       return;
     }
 
-    // STEP 3: Generate single final ZIP file
-    jobState.status = 'zipping';
-    broadcastState('Zipping all media into final archive...');
+    // STEP 2: Buffer ALL media files into single JSZip instance (2+ items)
+    jobState.downloadMode = 'zip';
+    let zip = new JSZip();
+    let zipBytes = null;
+    try {
+      jobState.status = 'buffering';
+      broadcastState(`Buffering all ${allMedia.length} media files into RAM...`);
 
-    const zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
-      jobState.zipProgress = progress.percent;
-      broadcastState(
-        `Compressing ZIP: ${progress.percent}% (${progress.currentIndex}/${progress.total})`
-      );
-    });
+      await bufferAllMediaIntoZip(allMedia, zip);
 
-    zip.clear(); // Free memory
+      if (abortRequested) {
+        jobState.status = 'idle';
+        broadcastState('Job cancelled.');
+        return;
+      }
+
+      if (jobState.totalBuffered === 0) {
+        throw createTypedError(
+          'Failed to download media files. Check your network connection and try again.',
+          'BUFFER_FAILED'
+        );
+      }
+
+      // STEP 3: Generate single final ZIP file
+      jobState.status = 'zipping';
+      broadcastState('Zipping all media into final archive...');
+
+      zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
+        jobState.zipProgress = progress.percent;
+        broadcastState(
+          `Compressing ZIP: ${progress.percent}% (${progress.currentIndex}/${progress.total})`
+        );
+      });
+    } finally {
+      if (zip) {
+        zip.clear();
+        zip = null;
+      }
+    }
 
     // STEP 4: Trigger ONE single download dynamically named [twitterHandle]_Media.zip
     const zipFilename = `${cleanTwitterHandle}_Media.zip`;
+    jobState.outputFilename = zipFilename;
 
     broadcastState(`Downloading ${zipFilename}...`);
     await triggerZipDownload(zipBytes, zipFilename, cleanTwitterHandle);
+    zipBytes = null; // Release reference for GC
 
     jobState.status = 'completed';
     broadcastState(
@@ -1112,6 +1446,7 @@ async function startExtractionJob(twitterHandle, existingUserId, userOptions, av
   } catch (err) {
     console.error('[TwitterDownloader] Job failed:', err);
     jobState.status = 'error';
+    jobState.errorCode = err.code || (isNetworkError(err) ? 'NETWORK_ERROR' : 'UNKNOWN');
     jobState.errorMessage = err.message;
     broadcastState(`Error: ${err.message}`);
   }
@@ -1138,13 +1473,16 @@ async function startBackupJob(userOptions) {
     },
     userOptions
   );
+  options.maxLimitCount = Math.max(1, parseInt(options.maxLimitCount, 10) || 100);
 
   jobState = {
     jobType: 'backup',
+    downloadMode: options.maxLimitEnabled && options.maxLimitCount === 1 ? 'single' : 'zip',
     status: 'resolving',
     handle: 'My_Account',
     twitterHandle: 'My_Account',
     backupFilename: 'My_Account_Backup.zip',
+    outputFilename: '',
     userId: '',
     avatarUrl: jobState.avatarUrl || '',
     totalFound: 0,
@@ -1156,14 +1494,19 @@ async function startBackupJob(userOptions) {
     currentCursor: null,
     recentThumbnails: [],
     errorMessage: null,
+    errorCode: null,
     logMessage: 'Authenticating private session for account backup...'
   };
   broadcastState();
 
   try {
     const session = await extractSessionCookies();
-    if (!session.ct0) throw new Error("Missing 'ct0' CSRF cookie. Please log into Twitter/X.");
-    if (!session.authToken) throw new Error("Missing 'auth_token' cookie. Please log into Twitter/X.");
+    if (!session.ct0) {
+      throw createTypedError("Missing 'ct0' CSRF cookie. Please log into Twitter/X.", 'AUTH_EXPIRED');
+    }
+    if (!session.authToken) {
+      throw createTypedError("Missing 'auth_token' cookie. Please log into Twitter/X.", 'AUTH_EXPIRED');
+    }
 
     // Resolve authenticated account user profile
     const authUser = await getAuthenticatedUser(session);
@@ -1328,36 +1671,81 @@ async function startBackupJob(userOptions) {
 
     if (allMedia.length === 0) {
       jobState.status = 'completed';
+      jobState.errorCode = 'NO_MEDIA';
+      jobState.outputFilename = '';
       broadcastState('Backup complete: No media found in selected collections (Bookmarks / Likes).');
       return;
     }
 
-    // STEP 3: Buffer ALL media into single JSZip
-    const zip = new JSZip();
-    jobState.status = 'buffering';
-    broadcastState(`Buffering all ${allMedia.length} backup media files into RAM...`);
+    // SMART SINGLE-FILE PATH: Bypass JSZip completely when strictly 1 item is extracted
+    if (allMedia.length === 1) {
+      const singleItem = allMedia[0];
+      const singleFilename = buildSingleFilename(singleItem, 'backup', jobState.handle);
 
-    await bufferAllMediaIntoZip(allMedia, zip);
+      jobState.downloadMode = 'single';
+      jobState.outputFilename = singleFilename;
+      jobState.status = 'downloading';
+      jobState.totalBuffered = 1;
+      jobState.zipProgress = 100;
 
-    if (abortRequested) {
-      zip.clear();
-      jobState.status = 'idle';
-      broadcastState('Backup cancelled.');
+      if (singleItem.thumbnailUrl) {
+        jobState.recentThumbnails = [
+          {
+            id: singleItem.id,
+            url: singleItem.thumbnailUrl,
+            filename: singleFilename,
+            type: singleItem.type
+          }
+        ];
+      }
+
+      broadcastState(`Downloading direct backup file: ${singleFilename}...`);
+      await triggerDirectFileDownload(singleItem, singleFilename);
+
+      jobState.status = 'completed';
+      broadcastState(`Done! Backed up direct file '${singleFilename}' (No ZIP needed).`);
       return;
     }
 
-    // STEP 4: Generate single final ZIP file
-    jobState.status = 'zipping';
-    broadcastState('Zipping all backup media into final archive...');
+    // STEP 3: Buffer ALL media into single JSZip (2+ items)
+    jobState.downloadMode = 'zip';
+    let zip = new JSZip();
+    let zipBytes = null;
+    try {
+      jobState.status = 'buffering';
+      broadcastState(`Buffering all ${allMedia.length} backup media files into RAM...`);
 
-    const zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
-      jobState.zipProgress = progress.percent;
-      broadcastState(
-        `Compressing Backup ZIP: ${progress.percent}% (${progress.currentIndex}/${progress.total})`
-      );
-    });
+      await bufferAllMediaIntoZip(allMedia, zip);
 
-    zip.clear();
+      if (abortRequested) {
+        jobState.status = 'idle';
+        broadcastState('Backup cancelled.');
+        return;
+      }
+
+      if (jobState.totalBuffered === 0) {
+        throw createTypedError(
+          'Failed to download backup media files. Check your network connection and try again.',
+          'BUFFER_FAILED'
+        );
+      }
+
+      // STEP 4: Generate single final ZIP file
+      jobState.status = 'zipping';
+      broadcastState('Zipping all backup media into final archive...');
+
+      zipBytes = await zip.generateAsync({ type: 'uint8array' }, (progress) => {
+        jobState.zipProgress = progress.percent;
+        broadcastState(
+          `Compressing Backup ZIP: ${progress.percent}% (${progress.currentIndex}/${progress.total})`
+        );
+      });
+    } finally {
+      if (zip) {
+        zip.clear();
+        zip = null;
+      }
+    }
 
     // STEP 5: Trigger ONE single download dynamically named My_Account_Backup.zip
     const cleanHandle = String(jobState.handle || 'My_Account')
@@ -1367,9 +1755,11 @@ async function startBackupJob(userOptions) {
       ? `${cleanHandle}_Backup.zip`
       : 'My_Account_Backup.zip';
     jobState.backupFilename = backupFilename;
+    jobState.outputFilename = backupFilename;
 
     broadcastState(`Downloading ${backupFilename}...`);
     await triggerZipDownload(zipBytes, backupFilename, cleanHandle);
+    zipBytes = null; // Release reference for GC
 
     jobState.status = 'completed';
     broadcastState(
@@ -1378,6 +1768,7 @@ async function startBackupJob(userOptions) {
   } catch (err) {
     console.error('[TwitterDownloader] Backup failed:', err);
     jobState.status = 'error';
+    jobState.errorCode = err.code || (isNetworkError(err) ? 'NETWORK_ERROR' : 'UNKNOWN');
     jobState.errorMessage = err.message;
     broadcastState(`Backup Error: ${err.message}`);
   }
@@ -1385,6 +1776,65 @@ async function startBackupJob(userOptions) {
 
 // Runtime message handler for popup commands
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.action === 'RESOLVE_PROFILE') {
+    (async () => {
+      try {
+        const cleanHandle = String(message.handle || '')
+          .trim()
+          .replace(/^@+/, '')
+          .replace(/[^a-zA-Z0-9_]/g, '');
+        if (!cleanHandle) {
+          sendResponse({ ok: false, error: 'Invalid profile handle.', errorCode: 'RESOLVE_FAILED' });
+          return;
+        }
+
+        // Fast-path: check users already intercepted by inject.js on the active X tab
+        const cached = dynamicConfig.resolvedUsers[cleanHandle.toLowerCase()];
+        if (cached && cached.userId) {
+          sendResponse({
+            ok: true,
+            userId: cached.userId,
+            avatarUrl: cached.avatarUrl ? upgradeAvatarUrl(cached.avatarUrl) : null
+          });
+          return;
+        }
+
+        const session = await extractSessionCookies();
+        // Only report AUTH_EXPIRED if BOTH auth_token and ct0 are genuinely missing across x.com & twitter.com
+        if (!session.ct0 && !session.authToken) {
+          sendResponse({
+            ok: false,
+            error: 'Not logged into X/Twitter (missing ct0 and auth_token cookies). Please sign in and refresh.',
+            errorCode: 'AUTH_EXPIRED'
+          });
+          return;
+        }
+        if (!session.ct0 || !session.authToken) {
+          const missing = !session.ct0 ? 'ct0' : 'auth_token';
+          sendResponse({
+            ok: false,
+            error: `Incomplete X session (missing '${missing}' cookie). Refresh the X tab.`,
+            errorCode: 'RESOLVE_FAILED'
+          });
+          return;
+        }
+
+        const resolved = await resolveUserId(cleanHandle, session);
+        sendResponse({
+          ok: true,
+          userId: resolved.userId,
+          avatarUrl: resolved.avatarUrl || null
+        });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err.message,
+          errorCode: err.code || (isNetworkError(err) ? 'NETWORK_ERROR' : 'RESOLVE_FAILED')
+        });
+      }
+    })();
+    return true;
+  }
   if (message.action === 'GET_LOGGED_IN_USER' || message.action === 'GET_AUTH_USER') {
     (async () => {
       try {
@@ -1435,11 +1885,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.action === 'STORE_INTERCEPTED_CREDENTIALS') {
+    if (message.payload?.bearerToken) {
+      dynamicConfig.bearerToken = message.payload.bearerToken;
+    }
     if (message.payload?.queryIds) {
       dynamicConfig.queryIds = { ...dynamicConfig.queryIds, ...message.payload.queryIds };
     }
     if (message.payload?.features) {
       dynamicConfig.features = message.payload.features;
+    }
+    if (message.payload?.resolvedUsers && typeof message.payload.resolvedUsers === 'object') {
+      dynamicConfig.resolvedUsers = {
+        ...dynamicConfig.resolvedUsers,
+        ...message.payload.resolvedUsers
+      };
     }
     sendResponse({ ok: true });
     return true;

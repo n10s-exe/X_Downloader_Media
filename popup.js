@@ -14,6 +14,8 @@ const TRANSLATIONS = {
     tabBackup: 'Backup (My Account)',
     detectingProfile: 'Detecting profile...',
     checking: 'Checking',
+    resolving: 'Resolving...',
+    resolveFailed: 'ID Unavailable',
     scanningTab: 'Scanning active tab context',
     profileReady: 'Profile Ready',
     reloadTab: 'Reload Tab',
@@ -53,7 +55,11 @@ const TRANSLATIONS = {
     statusScanningBackup: 'Scanning Backup',
     statusBuffering: 'Buffering',
     statusZipping: 'Zipping Media',
+    statusDownloading: 'Downloading',
     statusComplete: 'Complete',
+    statusNoMedia: 'No Media',
+    statusNoMediaDesc: 'Scan complete: No matching media found with current filters.',
+    statusScanningShort: 'Scanning...',
     statusError: 'Error',
     statTotal: 'Total Media',
     statImages: 'Images',
@@ -61,11 +67,14 @@ const TRANSLATIONS = {
     recentBuffered: 'Recent Media Buffered',
     itemsCountSuffix: 'buffered',
     btnDownload: 'Download Media (Single ZIP)',
+    btnDownloadDirect: 'Download Media (Direct File)',
     btnStartBackup: 'Start Backup (Single ZIP)',
+    btnStartBackupDirect: 'Start Backup (Direct File)',
     btnCancel: 'Cancel Operation',
     targetPrefix: 'Target:',
+    targetDirectSingle: 'Direct single file (No ZIP)',
     onePromptSuffix: '(1 Prompt)',
-    featureTag: 'Original Photos • Highest Bitrate MP4 • In-Memory Single Batch',
+    featureTag: 'Original Photos • Highest Bitrate MP4 • Smart Single/ZIP',
     creatorText: 'Created with ❤️ By n10s_exe',
     btnFollow: 'Follow',
     btnGithub: 'GitHub',
@@ -74,7 +83,11 @@ const TRANSLATIONS = {
     btnAddressCopied: 'Address Copied! (BEP20)',
     btnCopiedPill: '✓ Copied',
     errSelectMedia: 'Select at least Images or Videos to download.',
-    errSelectBackup: 'Select at least Bookmarks or Likes to back up.'
+    errSelectBackup: 'Select at least Bookmarks or Likes to back up.',
+    errRateLimit: 'Rate limit reached (429). Wait ~15 minutes and try again.',
+    errAuthExpired: 'Session expired or not signed in. Log into X and refresh.',
+    errNetwork: 'Network error. Check your internet connection and retry.',
+    errBufferFailed: 'Failed to download media files. Check connection and retry.'
   },
   ar: {
     appSubtitle: 'مؤرشف وسائط فائق السرعة في الذاكرة',
@@ -83,6 +96,8 @@ const TRANSLATIONS = {
     tabBackup: 'نسخ احتياطي (حسابي)',
     detectingProfile: 'جاري اكتشاف الملف الشخصي...',
     checking: 'فحص',
+    resolving: 'جاري التحقق...',
+    resolveFailed: 'تعذر جلب المعرّف',
     scanningTab: 'جاري فحص التبويب النشط',
     profileReady: 'الملف جاهز',
     reloadTab: 'أعد تحميل التبويب',
@@ -122,7 +137,11 @@ const TRANSLATIONS = {
     statusScanningBackup: 'جاري فحص النسخ الاحتياطي...',
     statusBuffering: 'جاري التخزين المؤقت',
     statusZipping: 'جاري ضغط الوسائط',
+    statusDownloading: 'جاري التحميل',
     statusComplete: 'اكتمل بنجاح',
+    statusNoMedia: 'لا توجد وسائط',
+    statusNoMediaDesc: 'اكتمل الفحص: لم يتم العثور على وسائط مطابقة للفلاتر الحالية.',
+    statusScanningShort: 'جاري الفحص...',
     statusError: 'حدث خطأ',
     statTotal: 'إجمالي الوسائط',
     statImages: 'الصور',
@@ -130,11 +149,14 @@ const TRANSLATIONS = {
     recentBuffered: 'الوسائط المخزنة مؤخراً',
     itemsCountSuffix: 'عنصر مخزن',
     btnDownload: 'تحميل الوسائط (ملف ZIP موحد)',
+    btnDownloadDirect: 'تحميل الوسائط (ملف مباشر)',
     btnStartBackup: 'بدء النسخ الاحتياطي (ملف ZIP موحد)',
+    btnStartBackupDirect: 'بدء النسخ الاحتياطي (ملف مباشر)',
     btnCancel: 'إلغاء العملية',
     targetPrefix: 'الهدف:',
+    targetDirectSingle: 'ملف واحد مباشر (بدون ZIP)',
     onePromptSuffix: '(إشعار حفظ واحد)',
-    featureTag: 'صور أصلية • أعلى جودة MP4 • حزمة موحدة في الذاكرة',
+    featureTag: 'صور أصلية • أعلى جودة MP4 • ملف مباشر أو أرشيف ZIP ذكي',
     creatorText: 'صُنع بـ ❤️ بواسطة n10s_exe',
     btnFollow: 'متابعة',
     btnGithub: 'جيت هاب',
@@ -143,7 +165,11 @@ const TRANSLATIONS = {
     btnAddressCopied: 'تم نسخ العنوان! (BEP20)',
     btnCopiedPill: '✓ تم النسخ',
     errSelectMedia: 'يرجى تحديد الصور أو الفيديوهات على الأقل للتحميل.',
-    errSelectBackup: 'يرجى تحديد الإشارات المرجعية أو الإعجابات على الأقل للنسخ الاحتياطي.'
+    errSelectBackup: 'يرجى تحديد الإشارات المرجعية أو الإعجابات على الأقل للنسخ الاحتياطي.',
+    errRateLimit: 'تم بلوغ حد الطلبات (429). انتظر 15 دقيقة وحاول مجدداً.',
+    errAuthExpired: 'انتهت الجلسة أو لم يتم تسجيل الدخول. سجّل الدخول إلى X وحدّث الصفحة.',
+    errNetwork: 'خطأ في الشبكة. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
+    errBufferFailed: 'فشل تحميل ملفات الوسائط. تحقق من الاتصال وحاول مجدداً.'
   }
 };
 
@@ -199,7 +225,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const previewCountEl = document.getElementById('previewCount');
   const thumbnailGrid = document.getElementById('thumbnailGrid');
   const btnDownload = document.getElementById('btnDownload');
+  const btnDownloadText = document.getElementById('btnDownloadText');
   const btnStartBackup = document.getElementById('btnStartBackup');
+  const btnStartBackupText = document.getElementById('btnStartBackupText');
   const btnCancel = document.getElementById('btnCancel');
   const destFolderText = document.getElementById('destFolderText');
 
@@ -218,12 +246,64 @@ document.addEventListener('DOMContentLoaded', async () => {
   let currentMode = 'profile'; // 'profile' | 'backup'
   let currentLang = 'en';     // 'en' | 'ar'
   let latestJobState = null;
+  // Profile resolution state: 'checking' | 'not_twitter' | 'not_profile' | 'reload_tab' | 'resolving' | 'ready' | 'resolve_error'
+  let profileStatus = 'checking';
+  let profileResolveErrorCode = null;
+  let profileResolveErrorRaw = null;
 
   /**
    * Helper to fetch translated text by key.
    */
   function t(key) {
     return TRANSLATIONS[currentLang]?.[key] || TRANSLATIONS['en']?.[key] || key;
+  }
+
+  /**
+   * Translates typed backend error codes into user-friendly EN/AR messages.
+   */
+  function localizeError(errorCode, fallbackMsg) {
+    switch (errorCode) {
+      case 'RATE_LIMIT':
+        return t('errRateLimit');
+      case 'AUTH_EXPIRED':
+        return t('errAuthExpired');
+      case 'NETWORK_ERROR':
+        return t('errNetwork');
+      case 'BUFFER_FAILED':
+        return t('errBufferFailed');
+      default:
+        return fallbackMsg || t('statusError');
+    }
+  }
+
+  /**
+   * Returns a safe clamped Max Media Limit (>= 1, <= 50000).
+   */
+  function getClampedLimit() {
+    const parsed = parseInt(limitInput.value, 10);
+    if (isNaN(parsed) || parsed < 1) return 1;
+    if (parsed > 50000) return 50000;
+    return parsed;
+  }
+
+  /**
+   * Returns true when Max Media Limit is enabled and set strictly to 1 (Smart Single-File mode).
+   */
+  function isSingleFileMode() {
+    return Boolean(toggleLimit.checked && parseInt(limitInput.value, 10) === 1);
+  }
+
+  /**
+   * Dynamically updates action button labels between Single ZIP and Direct File.
+   */
+  function updateActionButtonText() {
+    const singleMode = isSingleFileMode();
+    if (btnDownloadText) {
+      btnDownloadText.textContent = singleMode ? t('btnDownloadDirect') : t('btnDownload');
+    }
+    if (btnStartBackupText) {
+      btnStartBackupText.textContent = singleMode ? t('btnStartBackupDirect') : t('btnStartBackup');
+    }
   }
 
   /**
@@ -237,12 +317,97 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function updateDestFolderText() {
+    if (isSingleFileMode()) {
+      destFolderText.textContent = `${t('targetPrefix')} ${t('targetDirectSingle')}`;
+      return;
+    }
+
     if (currentMode === 'backup') {
-      const name = latestJobState?.backupFilename || 'My_Account_Backup.zip';
+      const name =
+        latestJobState?.jobType === 'backup' && latestJobState?.backupFilename
+          ? latestJobState.backupFilename
+          : 'My_Account_Backup.zip';
       destFolderText.innerHTML = formatDestText(name);
     } else {
       const name = activeHandle ? `${activeHandle}_Media.zip` : '[Handle]_Media.zip';
       destFolderText.innerHTML = formatDestText(name);
+    }
+  }
+
+  /**
+   * Keeps the Profile Card UI synchronized with profileStatus and currentLang.
+   * Ensures "PROFILE READY" only turns green AFTER activeUserId is resolved.
+   */
+  function updateProfileCardUI() {
+    switch (profileStatus) {
+      case 'ready':
+        notOnTwitterBanner.classList.add('hidden');
+        targetHandleEl.textContent = `@${activeHandle}`;
+        targetUserIdEl.textContent = `ID: ${activeUserId}`;
+        if (!isJobRunning) {
+          statusBadgeEl.textContent = t('profileReady');
+          statusBadgeEl.className = 'status-badge badge-ready';
+        }
+        break;
+
+      case 'resolving':
+        notOnTwitterBanner.classList.add('hidden');
+        targetHandleEl.textContent = `@${activeHandle}`;
+        targetUserIdEl.textContent = t('resolvingIdViaApi');
+        if (!isJobRunning) {
+          statusBadgeEl.textContent = t('resolving');
+          statusBadgeEl.className = 'status-badge badge-resolving';
+        }
+        break;
+
+      case 'resolve_error':
+        notOnTwitterBanner.classList.add('hidden');
+        targetHandleEl.textContent = activeHandle ? `@${activeHandle}` : t('noProfileDetected');
+        targetUserIdEl.textContent =
+          profileResolveErrorCode === 'AUTH_EXPIRED'
+            ? localizeError(profileResolveErrorCode, profileResolveErrorRaw)
+            : (profileResolveErrorRaw || t('resolvingIdViaApi'));
+        if (!isJobRunning) {
+          if (profileResolveErrorCode === 'AUTH_EXPIRED') {
+            statusBadgeEl.textContent = t('resolveFailed');
+            statusBadgeEl.className = 'status-badge badge-error';
+          } else {
+            statusBadgeEl.textContent = t('resolving');
+            statusBadgeEl.className = 'status-badge badge-idle';
+          }
+        }
+        break;
+
+      case 'reload_tab':
+        targetHandleEl.textContent = t('pleaseRefreshTab');
+        targetUserIdEl.textContent = t('extensionReloadedNotice');
+        statusBadgeEl.textContent = t('reloadTab');
+        statusBadgeEl.className = 'status-badge badge-idle';
+        break;
+
+      case 'not_twitter':
+        notOnTwitterBanner.classList.remove('hidden');
+        targetHandleEl.textContent = t('noProfileDetected');
+        targetUserIdEl.textContent = t('notOnTwitter');
+        statusBadgeEl.textContent = t('inactive');
+        statusBadgeEl.className = 'status-badge badge-idle';
+        break;
+
+      case 'not_profile':
+        notOnTwitterBanner.classList.remove('hidden');
+        targetHandleEl.textContent = t('timelineFeed');
+        targetUserIdEl.textContent = t('openProfilePrompt');
+        statusBadgeEl.textContent = t('notAProfile');
+        statusBadgeEl.className = 'status-badge badge-idle';
+        break;
+
+      case 'checking':
+      default:
+        targetHandleEl.textContent = t('detectingProfile');
+        targetUserIdEl.textContent = t('scanningTab');
+        statusBadgeEl.textContent = t('checking');
+        statusBadgeEl.className = 'status-badge badge-idle';
+        break;
     }
   }
 
@@ -278,11 +443,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
 
-    // 5. Update dynamic destination text
+    // 5. Re-apply dynamic profile card, action button text & destination preview
+    updateProfileCardUI();
+    updateActionButtonText();
     updateDestFolderText();
 
     // 6. Update dynamic state messages
-    if (latestJobState) {
+    if (latestJobState && latestJobState.status !== 'idle') {
       applyJobState(latestJobState);
     } else {
       if (currentMode === 'backup') {
@@ -531,9 +698,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           limitInput.disabled = !toggleLimit.checked;
         }
         if (res.userFilters.maxLimitCount) {
-          limitInput.value = res.userFilters.maxLimitCount;
+          const safeCount = Math.max(1, parseInt(res.userFilters.maxLimitCount, 10) || 100);
+          limitInput.value = safeCount;
         }
       }
+
+      // Update dynamic Single-File vs ZIP button/target labels after restoring filters
+      updateActionButtonText();
+      updateDestFolderText();
 
       // 3. Backup options
       if (res.backupOptions) {
@@ -559,15 +731,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function saveFilters() {
     const parsedLimit = parseInt(limitInput.value, 10);
+    const safeLimit = isNaN(parsedLimit) || parsedLimit < 1 ? 1 : Math.min(50000, parsedLimit);
     chrome.storage.local.set({
       userFilters: {
         includeImages: toggleImages.checked,
         includeVideos: toggleVideos.checked,
         includeReposts: toggleReposts.checked,
         maxLimitEnabled: toggleLimit.checked,
-        maxLimitCount: isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : parsedLimit
+        maxLimitCount: safeLimit
       }
     });
+    updateActionButtonText();
+    updateDestFolderText();
     if (currentMode === 'profile') validateFilterSelection();
   }
 
@@ -586,9 +761,43 @@ document.addEventListener('DOMContentLoaded', async () => {
   toggleReposts.addEventListener('change', saveFilters);
   toggleLimit.addEventListener('change', () => {
     limitInput.disabled = !toggleLimit.checked;
+    if (toggleLimit.checked) {
+      const val = parseInt(limitInput.value, 10);
+      if (isNaN(val) || val < 1) limitInput.value = '1';
+    }
     saveFilters();
   });
+
+  // Prevent typing negative signs, decimals, or scientific notation in Max Media Limit
+  limitInput.addEventListener('keydown', (e) => {
+    if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) {
+      e.preventDefault();
+    }
+  });
+
   limitInput.addEventListener('input', () => {
+    const cleaned = limitInput.value.replace(/[^\d]/g, '');
+    if (cleaned !== limitInput.value) {
+      limitInput.value = cleaned;
+    }
+    if (cleaned !== '') {
+      const num = parseInt(cleaned, 10);
+      if (num < 1) {
+        limitInput.value = '1';
+      } else if (num > 50000) {
+        limitInput.value = '50000';
+      }
+    }
+    saveFilters();
+  });
+
+  limitInput.addEventListener('blur', () => {
+    const num = parseInt(limitInput.value, 10);
+    if (isNaN(num) || num < 1) {
+      limitInput.value = '1';
+    } else if (num > 50000) {
+      limitInput.value = '50000';
+    }
     saveFilters();
   });
 
@@ -600,8 +809,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnDownload.disabled = true;
       statusMessageEl.textContent = t('errSelectMedia');
     } else if (activeHandle && !isJobRunning) {
+      // Keep Download enabled on any valid x.com/{handle} profile so clicking Download
+      // can resolve the ID via tab/GraphQL or report the exact API error.
       btnDownload.disabled = false;
-      statusMessageEl.textContent = t('statusReady');
+      if (profileStatus === 'resolving') {
+        statusMessageEl.textContent = t('resolvingIdViaApi');
+      } else if (profileStatus === 'resolve_error') {
+        statusMessageEl.textContent =
+          profileResolveErrorCode === 'AUTH_EXPIRED'
+            ? localizeError(profileResolveErrorCode, profileResolveErrorRaw)
+            : (profileResolveErrorRaw || t('statusReady'));
+      } else {
+        statusMessageEl.textContent = t('statusReady');
+      }
+    } else if (!activeHandle) {
+      btnDownload.disabled = true;
     }
   }
 
@@ -697,10 +919,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     chrome.tabs.sendMessage(tab.id, { action: 'GET_PAGE_INFO' }, (response) => {
       if (chrome.runtime.lastError || !response) {
-        targetHandleEl.textContent = t('pleaseRefreshTab');
-        targetUserIdEl.textContent = t('extensionReloadedNotice');
-        statusBadgeEl.textContent = t('reloadTab');
-        statusBadgeEl.className = 'status-badge badge-idle';
+        profileStatus = 'reload_tab';
+        updateProfileCardUI();
         btnDownload.disabled = true;
         return;
       }
@@ -713,21 +933,58 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (response.isProfile && response.handle) {
         activeHandle = String(response.handle).replace(/^@+/, '').trim();
-        activeUserId = response.userId;
-
-        targetHandleEl.textContent = `@${activeHandle}`;
-        targetUserIdEl.textContent = activeUserId ? `ID: ${activeUserId}` : t('resolvingIdViaApi');
-        updateDestFolderText();
+        activeUserId = response.userId || null;
 
         // Dynamic High-Resolution Avatar
         if (response.avatarUrl) {
           renderAvatar(response.avatarUrl);
         }
 
-        if (!isJobRunning && currentMode === 'profile') {
-          statusBadgeEl.textContent = t('profileReady');
-          statusBadgeEl.className = 'status-badge badge-ready';
-          validateFilterSelection();
+        updateDestFolderText();
+
+        if (activeUserId) {
+          // User ID resolved immediately from DOM -> safe to show green PROFILE READY badge
+          profileStatus = 'ready';
+          updateProfileCardUI();
+          if (!isJobRunning && currentMode === 'profile') {
+            validateFilterSelection();
+          }
+        } else {
+          // User ID not in DOM -> show non-green Resolving badge and resolve via API first
+          profileStatus = 'resolving';
+          updateProfileCardUI();
+          if (!isJobRunning && currentMode === 'profile') {
+            validateFilterSelection();
+          }
+
+          chrome.runtime.sendMessage(
+            { action: 'RESOLVE_PROFILE', handle: activeHandle },
+            (resolveRes) => {
+              if (chrome.runtime.lastError || !resolveRes || !resolveRes.ok || !resolveRes.userId) {
+                profileStatus = 'resolve_error';
+                profileResolveErrorCode = resolveRes?.errorCode || 'RESOLVE_FAILED';
+                profileResolveErrorRaw =
+                  resolveRes?.error || chrome.runtime.lastError?.message || null;
+                updateProfileCardUI();
+                if (!isJobRunning && currentMode === 'profile') {
+                  validateFilterSelection();
+                }
+                return;
+              }
+
+              activeUserId = resolveRes.userId;
+              if (resolveRes.avatarUrl && !activeAvatarUrl) {
+                renderAvatar(resolveRes.avatarUrl);
+              }
+              profileStatus = 'ready';
+              profileResolveErrorCode = null;
+              profileResolveErrorRaw = null;
+              updateProfileCardUI();
+              if (!isJobRunning && currentMode === 'profile') {
+                validateFilterSelection();
+              }
+            }
+          );
         }
       } else {
         setNotOnProfileState();
@@ -738,21 +995,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function setNotOnTwitterState() {
-    notOnTwitterBanner.classList.remove('hidden');
-    targetHandleEl.textContent = t('noProfileDetected');
-    targetUserIdEl.textContent = t('notOnTwitter');
-    statusBadgeEl.textContent = t('inactive');
-    statusBadgeEl.className = 'status-badge badge-idle';
+    profileStatus = 'not_twitter';
+    updateProfileCardUI();
     btnDownload.disabled = true;
     renderAvatar(null);
   }
 
   function setNotOnProfileState() {
-    notOnTwitterBanner.classList.remove('hidden');
-    targetHandleEl.textContent = t('timelineFeed');
-    targetUserIdEl.textContent = t('openProfilePrompt');
-    statusBadgeEl.textContent = t('notAProfile');
-    statusBadgeEl.className = 'status-badge badge-idle';
+    profileStatus = 'not_profile';
+    updateProfileCardUI();
     btnDownload.disabled = true;
     renderAvatar(null);
   }
@@ -762,22 +1013,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!state) return;
     latestJobState = state;
 
-    // Handle job type awareness
     const isBackupJob = state.jobType === 'backup';
+    const isSingleDownload = state.downloadMode === 'single';
+
+    // Determine active running state FIRST so toggle disabled states are always in sync
+    const runningStatuses = new Set(['resolving', 'fetching', 'buffering', 'zipping', 'downloading']);
+    isJobRunning = runningStatuses.has(state.status);
+
     if (isBackupJob && isJobRunning && currentMode !== 'backup') {
       switchMode('backup');
     }
 
     if (state.handle && !activeHandle && !isBackupJob) {
       activeHandle = state.handle;
-      targetHandleEl.textContent = `@${activeHandle}`;
     }
 
     if (state.userId && !activeUserId && !isBackupJob) {
       activeUserId = state.userId;
-      targetUserIdEl.textContent = `ID: ${activeUserId}`;
+      if (activeHandle) {
+        profileStatus = 'ready';
+        updateProfileCardUI();
+      }
     }
 
+    updateActionButtonText();
     updateDestFolderText();
 
     // Dynamic Avatar from State
@@ -804,7 +1063,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     switch (state.status) {
       case 'resolving':
       case 'fetching':
-        isJobRunning = true;
         spinnerIcon.classList.remove('hidden');
         btnDownload.classList.add('hidden');
         btnStartBackup.classList.add('hidden');
@@ -813,7 +1071,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         statusBadgeEl.className = 'status-badge badge-active';
         progressBarEl.classList.add('animated-stripes');
         progressBarEl.style.width = '25%';
-        progressPercentageEl.textContent = currentLang === 'ar' ? 'جاري الفحص...' : 'Scanning...';
+        progressPercentageEl.textContent = t('statusScanningShort');
         statusMessageEl.textContent =
           currentLang === 'ar'
             ? `جاري فحص الوسائط... (تم العثور على ${state.totalFound || 0})`
@@ -821,7 +1079,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         break;
 
       case 'buffering':
-        isJobRunning = true;
         spinnerIcon.classList.remove('hidden');
         btnDownload.classList.add('hidden');
         btnStartBackup.classList.add('hidden');
@@ -845,7 +1102,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         break;
 
       case 'zipping':
-        isJobRunning = true;
         spinnerIcon.classList.remove('hidden');
         btnDownload.classList.add('hidden');
         btnStartBackup.classList.add('hidden');
@@ -863,8 +1119,23 @@ document.addEventListener('DOMContentLoaded', async () => {
             : state.logMessage || 'Compressing archive...';
         break;
 
+      case 'downloading':
+        spinnerIcon.classList.remove('hidden');
+        btnDownload.classList.add('hidden');
+        btnStartBackup.classList.add('hidden');
+        btnCancel.classList.remove('hidden');
+        statusBadgeEl.textContent = t('statusDownloading');
+        statusBadgeEl.className = 'status-badge badge-active';
+        progressBarEl.classList.add('animated-stripes');
+        progressBarEl.style.width = '85%';
+        progressPercentageEl.textContent = '85%';
+        statusMessageEl.textContent =
+          currentLang === 'ar'
+            ? `جاري تحميل الملف مباشرة: ${state.outputFilename || ''}...`
+            : state.logMessage || 'Downloading direct file...';
+        break;
+
       case 'completed':
-        isJobRunning = false;
         spinnerIcon.classList.add('hidden');
         btnCancel.classList.add('hidden');
         if (currentMode === 'backup') {
@@ -876,19 +1147,35 @@ document.addEventListener('DOMContentLoaded', async () => {
           btnStartBackup.classList.add('hidden');
           validateFilterSelection();
         }
-        statusBadgeEl.textContent = t('statusComplete');
-        statusBadgeEl.className = 'status-badge badge-complete';
+
         progressBarEl.classList.remove('animated-stripes');
-        progressBarEl.style.width = '100%';
-        progressPercentageEl.textContent = '100%';
-        statusMessageEl.textContent =
-          currentLang === 'ar'
-            ? `اكتمل! تم تجهيز ${state.totalBuffered || state.totalFound || 0} ملف في ملف ZIP موحد`
-            : state.logMessage || 'Complete!';
+
+        if (state.errorCode === 'NO_MEDIA' || (state.totalFound === 0 && !state.outputFilename)) {
+          statusBadgeEl.textContent = t('statusNoMedia');
+          statusBadgeEl.className = 'status-badge badge-idle';
+          progressBarEl.style.width = '100%';
+          progressPercentageEl.textContent = '0';
+          statusMessageEl.textContent = t('statusNoMediaDesc');
+        } else {
+          statusBadgeEl.textContent = t('statusComplete');
+          statusBadgeEl.className = 'status-badge badge-complete';
+          progressBarEl.style.width = '100%';
+          progressPercentageEl.textContent = '100%';
+          if (isSingleDownload) {
+            statusMessageEl.textContent =
+              currentLang === 'ar'
+                ? `اكتمل! تم تحميل الملف مباشرة: ${state.outputFilename || ''}`
+                : state.logMessage || `Done! Downloaded direct file '${state.outputFilename || ''}'.`;
+          } else {
+            statusMessageEl.textContent =
+              currentLang === 'ar'
+                ? `اكتمل! تم تجهيز ${state.totalBuffered || state.totalFound || 0} ملف في ملف ZIP موحد`
+                : state.logMessage || 'Complete!';
+          }
+        }
         break;
 
       case 'error':
-        isJobRunning = false;
         spinnerIcon.classList.add('hidden');
         btnCancel.classList.add('hidden');
         if (currentMode === 'backup') {
@@ -903,15 +1190,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         statusBadgeEl.textContent = t('statusError');
         statusBadgeEl.className = 'status-badge badge-error';
         progressBarEl.classList.remove('animated-stripes');
-        statusMessageEl.textContent =
-          currentLang === 'ar'
-            ? `خطأ: ${state.errorMessage || 'فشلت العملية'}`
-            : state.logMessage || 'Error occurred';
+        statusMessageEl.textContent = localizeError(state.errorCode, state.errorMessage || state.logMessage);
         break;
 
       case 'idle':
       default:
-        isJobRunning = false;
         spinnerIcon.classList.add('hidden');
         btnCancel.classList.add('hidden');
         if (currentMode === 'backup') {
@@ -921,16 +1204,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         } else {
           btnDownload.classList.remove('hidden');
           btnStartBackup.classList.add('hidden');
-          if (activeHandle) {
-            statusBadgeEl.textContent = t('profileReady');
-            statusBadgeEl.className = 'status-badge badge-ready';
-            validateFilterSelection();
-          }
+          updateProfileCardUI();
+          validateFilterSelection();
         }
         progressBarEl.classList.remove('animated-stripes');
         progressBarEl.style.width = '0%';
         progressPercentageEl.textContent = '0%';
-        statusMessageEl.textContent = currentMode === 'backup' ? t('statusReadyBackup') : t('statusReady');
+        if (currentMode === 'backup') {
+          statusMessageEl.textContent = t('statusReadyBackup');
+        } else if (profileStatus === 'ready') {
+          statusMessageEl.textContent = t('statusReady');
+        }
         break;
     }
 
@@ -985,13 +1269,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     btnDownload.disabled = true;
     const cleanTwitterHandle = String(activeHandle).replace(/^@+/, '').trim();
-    const parsedLimit = parseInt(limitInput.value, 10);
+    const safeLimit = getClampedLimit();
     const userOptions = {
       includeImages: toggleImages.checked,
       includeVideos: toggleVideos.checked,
       includeReposts: toggleReposts.checked,
       maxLimitEnabled: toggleLimit.checked,
-      maxLimitCount: isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : parsedLimit
+      maxLimitCount: safeLimit
     };
 
     chrome.runtime.sendMessage(
@@ -1013,14 +1297,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!toggleBackupBookmarks.checked && !toggleBackupLikes.checked) return;
 
     btnStartBackup.disabled = true;
-    const parsedLimit = parseInt(limitInput.value, 10);
+    const safeLimit = getClampedLimit();
     const backupOptions = {
       backupBookmarks: toggleBackupBookmarks.checked,
       backupLikes: toggleBackupLikes.checked,
       includeImages: toggleImages.checked,
       includeVideos: toggleVideos.checked,
       maxLimitEnabled: toggleLimit.checked,
-      maxLimitCount: isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : parsedLimit
+      maxLimitCount: safeLimit
     };
 
     chrome.runtime.sendMessage(

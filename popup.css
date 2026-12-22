@@ -142,7 +142,7 @@
 
 body {
   width: 386px;
-  min-height: 540px;
+  min-height: 480px;
   background-color: var(--bg-void);
   background-image: 
     radial-gradient(circle at 12% 8%, var(--radial-1) 0%, transparent 45%),
@@ -198,8 +198,8 @@ body {
 .app-container {
   display: flex;
   flex-direction: column;
-  padding: 16px;
-  gap: 12px;
+  padding: 12px 14px;
+  gap: 8px;
 }
 
 /* Mode Switcher Tabs */
@@ -242,10 +242,17 @@ body {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 
+[data-theme="light"] .mode-tab.active {
+  color: #ffffff;
+  background: linear-gradient(135deg, #1d9bf0 0%, #0284c7 100%);
+  border: 1px solid #0284c7;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.28);
+}
+
 .mode-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 /* Header */
@@ -253,7 +260,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--border-glass);
 }
 
@@ -437,7 +444,7 @@ body {
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-glass);
   border-radius: var(--radius-md);
-  padding: 13px 15px;
+  padding: 10px 12px;
   box-shadow: var(--card-shadow);
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -551,6 +558,18 @@ body {
   background-color: var(--pill-bg);
   color: var(--text-secondary);
   border: 1px solid var(--border-glass);
+}
+
+.badge-resolving {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  animation: pulse-glow 1.8s infinite;
+}
+
+[data-theme="light"] .badge-resolving {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.16);
 }
 
 .badge-ready {
@@ -734,15 +753,15 @@ body {
 .filters-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .filters-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-bottom: 5px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-glass);
 }
 
 .filters-title {
@@ -760,14 +779,14 @@ body {
 .toggles-grid {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .toggle-control {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 8px;
+  padding: 3.5px 6px;
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background-color 0.2s ease;
@@ -897,12 +916,11 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 8px;
+  padding: 5px 6px 3px 6px;
   border-radius: var(--radius-sm);
   transition: background-color 0.2s ease;
   border-top: 1px solid var(--border-glass);
   margin-top: 2px;
-  padding-top: 7px;
 }
 
 .limit-control-row:hover {
@@ -947,7 +965,7 @@ body {
 .progress-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 
 .progress-label-row {
@@ -955,7 +973,7 @@ body {
   justify-content: space-between;
   align-items: center;
   font-size: 12px;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .status-with-spinner {
@@ -1025,15 +1043,15 @@ body {
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-top: 4px;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 .stat-box {
   background-color: var(--stat-box-bg);
   border: 1px solid var(--stat-box-border);
   border-radius: var(--radius-sm);
-  padding: 8px 6px;
+  padding: 6px 5px;
   text-align: center;
   transition: border-color 0.2s ease;
 }
@@ -1064,6 +1082,15 @@ body {
 
 .text-purple {
   color: var(--accent-purple);
+}
+
+[data-theme="light"] .progress-pct,
+[data-theme="light"] .text-cyan {
+  color: #0284c7;
+}
+
+[data-theme="light"] .text-purple {
+  color: #7c3aed;
 }
 
 /* Preview Section */
@@ -1140,9 +1167,9 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
-  padding: 11px 18px;
+  padding: 9px 16px;
   border-radius: var(--radius-lg);
   border: none;
   cursor: pointer;
@@ -1206,12 +1233,12 @@ body {
 
 /* Footer Section */
 .app-footer {
-  margin-top: 4px;
+  margin-top: 2px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   border-top: 1px solid var(--border-glass);
-  padding-top: 8px;
+  padding-top: 7px;
   font-size: 11px;
 }
 
@@ -1241,10 +1268,10 @@ body {
 .creator-footer {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   background: var(--creator-bg);
   border: 1px solid var(--creator-border);
-  padding: 8px 10px;
+  padding: 7px 9px;
   border-radius: var(--radius-sm);
   box-shadow: var(--card-subtle-shadow);
 }
