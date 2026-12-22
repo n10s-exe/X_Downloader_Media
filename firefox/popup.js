@@ -570,12 +570,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
 
-    // 4. Translate all HTML data-i18n-html attributes
+    // 4. Translate all formatted data-i18n-html attributes safely via DOM APIs
     document.querySelectorAll('[data-i18n-html]').forEach((el) => {
       const key = el.getAttribute('data-i18n-html');
-      if (TRANSLATIONS[currentLang] && TRANSLATIONS[currentLang][key]) {
-        el.innerHTML = TRANSLATIONS[currentLang][key];
+      const raw = TRANSLATIONS[currentLang] && TRANSLATIONS[currentLang][key];
+      if (!raw) return;
+      const parts = String(raw).split(/(<code>.*?<\/code>)/g);
+      const frag = document.createDocumentFragment();
+      for (const part of parts) {
+        if (!part) continue;
+        const codeMatch = part.match(/^<code>(.*)<\/code>$/);
+        if (codeMatch) {
+          const codeEl = document.createElement('code');
+          codeEl.textContent = codeMatch[1];
+          frag.appendChild(codeEl);
+        } else {
+          frag.appendChild(document.createTextNode(part));
+        }
       }
+      el.replaceChildren(frag);
     });
 
     // 5. Re-apply dynamic profile card, action button text & destination preview
@@ -1510,7 +1523,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const newIds = previews.map((t) => t.id);
 
       if (JSON.stringify(currentIds) !== JSON.stringify(newIds)) {
-        thumbnailGrid.innerHTML = '';
+        thumbnailGrid.replaceChildren();
         previews.forEach((item) => {
           const thumbDiv = document.createElement('div');
           thumbDiv.className = 'thumb-item';
