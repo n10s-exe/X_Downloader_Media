@@ -45,9 +45,12 @@
     },
     {
       "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*",
         "*://*.twitter.com/*",
         "*://*.x.com/*"
       ],
+      "css": ["content.css"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

@@ -301,4 +301,384 @@
     },
     '*'
   );
+
+  // ============================================================================
+  // IDM-Style Floating Download Button for Tweet Images & Videos (Strict No-GIF)
+  // Styles are loaded via CSP-safe content.css registered in manifest.json
+  // ============================================================================
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function createSvgIcon(kind) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+
+    if (kind === 'done') {
+      const poly = document.createElementNS(SVG_NS, 'polyline');
+      poly.setAttribute('points', '20 6 9 17 4 12');
+      svg.appendChild(poly);
+      return svg;
+    }
+
+    if (kind === 'error') {
+      const line1 = document.createElementNS(SVG_NS, 'line');
+      line1.setAttribute('x1', '12');
+      line1.setAttribute('y1', '7');
+      line1.setAttribute('x2', '12');
+      line1.setAttribute('y2', '13');
+      const dot = document.createElementNS(SVG_NS, 'line');
+      dot.setAttribute('x1', '12');
+      dot.setAttribute('y1', '17');
+      dot.setAttribute('x2', '12.01');
+      dot.setAttribute('y2', '17');
+      svg.appendChild(line1);
+      svg.appendChild(dot);
+      return svg;
+    }
+
+    // Default: download arrow
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4');
+    const poly = document.createElementNS(SVG_NS, 'polyline');
+    poly.setAttribute('points', '7 10 12 15 17 10');
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', '12');
+    line.setAttribute('y1', '15');
+    line.setAttribute('x2', '12');
+    line.setAttribute('y2', '3');
+    svg.appendChild(path);
+    svg.appendChild(poly);
+    svg.appendChild(line);
+    return svg;
+  }
+
+  function setButtonState(btn, state, tooltip) {
+    btn.setAttribute('data-state', state);
+    if (tooltip) btn.title = tooltip;
+    if (state === 'loading') {
+      const spinner = document.createElement('span');
+      spinner.className = 'xdow-dl-spinner';
+      btn.replaceChildren(spinner);
+    } else if (state === 'done') {
+      btn.replaceChildren(createSvgIcon('done'));
+    } else if (state === 'error') {
+      btn.replaceChildren(createSvgIcon('error'));
+    } else {
+      btn.replaceChildren(createSvgIcon('download'));
+    }
+  }
+
+  /**
+   * Reliably detects Twitter GIF containers so they are strictly excluded.
+   */
+  function isGifMedia(el, host) {
+    const scope =
+      el.closest?.('[data-testid="videoComponent"]') ||
+      el.closest?.('[data-testid="videoPlayer"]') ||
+      el.closest?.('[data-testid="tweetPhoto"]') ||
+      host ||
+      el;
+
+    if (el.tagName === 'VIDEO') {
+      const poster = el.getAttribute('poster') || el.poster || '';
+      const src = el.getAttribute('src') || el.currentSrc || '';
+      if (poster.includes('tweet_video') || src.includes('tweet_video')) return true;
+      for (const s of el.querySelectorAll('source')) {
+        if ((s.getAttribute('src') || '').includes('tweet_video')) return true;
+      }
+    }
+
+    if (scope && scope.querySelector) {
+      if (scope.querySelector('[aria-label*="GIF" i]')) return true;
+
+      for (const span of scope.querySelectorAll('span')) {
+        if (span.textContent && span.textContent.trim().toUpperCase() === 'GIF') {
+          return true;
+        }
+      }
+
+      for (const v of scope.querySelectorAll('video')) {
+        const poster = v.getAttribute('poster') || v.poster || '';
+        const src = v.getAttribute('src') || v.currentSrc || '';
+        if (poster.includes('tweet_video') || src.includes('tweet_video')) return true;
+        for (const s of v.querySelectorAll('source')) {
+          if ((s.getAttribute('src') || '').includes('tweet_video')) return true;
+        }
+      }
+
+      for (const img of scope.querySelectorAll('img')) {
+        const s = img.getAttribute('src') || img.src || '';
+        if (s.includes('tweet_video_thumb')) return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Extracts { username, tweetId } from the closest article or current /status/ URL.
+   */
+  function extractTweetMeta(el) {
+    const article = el.closest?.('article');
+    if (article) {
+      const timeLink = article.querySelector('a[href*="/status/"] time')?.closest('a');
+      const candidates = timeLink
+        ? [timeLink, ...article.querySelectorAll('a[href*="/status/"]')]
+        : Array.from(article.querySelectorAll('a[href*="/status/"]'));
+
+      for (const link of candidates) {
+        const href = link.getAttribute('href') || '';
+        const match = href.match(/^\/([^/]+)\/status\/(\d+)/);
+        if (match) {
+          return { username: match[1], tweetId: match[2] };
+        }
+      }
+    }
+
+    const pathMatch = window.location.pathname.match(/^\/([^/]+)\/status\/(\d+)/);
+    if (pathMatch) {
+      return { username: pathMatch[1], tweetId: pathMatch[2] };
+    }
+
+    return { username: extractProfileHandle() || 'x_media', tweetId: null };
+  }
+
+  function sendSingleDownloadMessage(payload) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(payload, (res) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(res || { ok: false, error: 'No response from background.' });
+          }
+        });
+      } catch (err) {
+        resolve({ ok: false, error: err?.message || 'Extension message failed.' });
+      }
+    });
+  }
+
+  const injectedHosts = new WeakSet();
+
+  function attachFloatingButton(host, mediaEl, mediaType) {
+    if (!host || !mediaEl) return false;
+    if (injectedHosts.has(host) || host.querySelector(':scope > .xdow-dl-btn')) return false;
+    if (host.closest('[data-testid="card.wrapper"]')) return false;
+    if (isGifMedia(mediaEl, host)) return false;
+
+    if (mediaType === 'video') {
+      // Avoid nested duplicate buttons if a parent/child video wrapper already has one
+      if (host.querySelector('.xdow-dl-btn')) return false;
+      const parentBtn = host.parentElement?.closest?.('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
+      if (parentBtn && parentBtn !== host && parentBtn.querySelector(':scope > .xdow-dl-btn')) {
+        return false;
+      }
+    }
+
+    const computedPos = window.getComputedStyle(host).position;
+    if (computedPos === 'static') {
+      host.style.position = 'relative';
+    }
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'xdow-dl-btn';
+    btn.setAttribute('data-state', 'idle');
+    btn.setAttribute('aria-label', mediaType === 'video' ? 'Download video (XDow)' : 'Download image (XDow)');
+    btn.title = mediaType === 'video' ? 'Download video (XDow)' : 'Download original image (XDow)';
+    btn.appendChild(createSvgIcon('download'));
+
+    const blockNav = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    btn.addEventListener('pointerdown', blockNav);
+    btn.addEventListener('mousedown', blockNav);
+
+    btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (btn.getAttribute('data-state') === 'loading') return;
+
+      if (isGifMedia(mediaEl, host)) {
+        btn.remove();
+        injectedHosts.delete(host);
+        return;
+      }
+
+      const meta = extractTweetMeta(host);
+      const article = host.closest('article');
+      let mediaIndex = 1;
+      let payload;
+
+      if (mediaType === 'image') {
+        const photoUrl = mediaEl.src || mediaEl.getAttribute('src');
+        if (!photoUrl || !photoUrl.includes('pbs.twimg.com/media/')) {
+          setButtonState(btn, 'error', 'Image source not found');
+          setTimeout(() => setButtonState(btn, 'idle', 'Download original image (XDow)'), 2500);
+          return;
+        }
+        if (article) {
+          const allImgs = Array.from(article.querySelectorAll('img[src*="pbs.twimg.com/media/"]'));
+          const foundIdx = allImgs.indexOf(mediaEl);
+          if (foundIdx >= 0) mediaIndex = foundIdx + 1;
+        }
+        payload = {
+          action: 'DOWNLOAD_SINGLE_MEDIA',
+          mediaType: 'image',
+          url: photoUrl,
+          username: meta.username,
+          tweetId: meta.tweetId,
+          mediaIndex
+        };
+      } else {
+        if (!meta.tweetId) {
+          setButtonState(btn, 'error', 'Could not locate tweet ID');
+          setTimeout(() => setButtonState(btn, 'idle', 'Download video (XDow)'), 2500);
+          return;
+        }
+        if (article) {
+          const allVideos = Array.from(article.querySelectorAll('video')).filter(
+            (v) => !isGifMedia(v, v.parentElement)
+          );
+          const foundIdx = allVideos.indexOf(mediaEl);
+          if (foundIdx >= 0) mediaIndex = foundIdx + 1;
+        }
+        payload = {
+          action: 'DOWNLOAD_SINGLE_MEDIA',
+          mediaType: 'video',
+          username: meta.username,
+          tweetId: meta.tweetId,
+          mediaIndex
+        };
+      }
+
+      setButtonState(btn, 'loading', 'Downloading...');
+      const res = await sendSingleDownloadMessage(payload);
+
+      if (res && res.ok) {
+        setButtonState(btn, 'done', res.filename ? `Saved: ${res.filename}` : 'Downloaded');
+        setTimeout(() => {
+          setButtonState(
+            btn,
+            'idle',
+            mediaType === 'video' ? 'Download video (XDow)' : 'Download original image (XDow)'
+          );
+        }, 1500);
+      } else {
+        setButtonState(btn, 'error', res?.error || 'Download failed');
+        setTimeout(() => {
+          setButtonState(
+            btn,
+            'idle',
+            mediaType === 'video' ? 'Download video (XDow)' : 'Download original image (XDow)'
+          );
+        }, 2500);
+      }
+    });
+
+    host.appendChild(btn);
+    injectedHosts.add(host);
+    return true;
+  }
+
+  let lastLoggedButtonCount = -1;
+
+  function scanMedia() {
+    if (!document.body) return;
+
+    // 1. Videos: query all <video> elements directly (+ [data-testid="videoPlayer"] fallback)
+    const videos = document.querySelectorAll('video');
+    for (const video of videos) {
+      const host =
+        video.closest('[data-testid="videoPlayer"]') ||
+        video.closest('[data-testid="videoComponent"]') ||
+        video.parentElement;
+      if (!host) continue;
+      if (isGifMedia(video, host)) continue;
+      attachFloatingButton(host, video, 'video');
+    }
+
+    const videoPlayers = document.querySelectorAll('[data-testid="videoPlayer"]');
+    for (const vp of videoPlayers) {
+      if (injectedHosts.has(vp) || vp.querySelector(':scope > .xdow-dl-btn')) continue;
+      if (isGifMedia(vp, vp)) continue;
+      attachFloatingButton(vp, vp, 'video');
+    }
+
+    // 2. Photos: query all img[src*="pbs.twimg.com/media/"] directly
+    const mediaImgs = document.querySelectorAll('img[src*="pbs.twimg.com/media/"]');
+    for (const img of mediaImgs) {
+      if (img.closest('[data-testid="card.wrapper"]')) continue;
+      if (img.closest('[data-testid="Tweet-User-Avatar"]')) continue;
+
+      const rect = img.getBoundingClientRect();
+      const w = rect.width || img.naturalWidth || img.width || 0;
+      const h = rect.height || img.naturalHeight || img.height || 0;
+      if (w < 80 || h < 80) continue;
+
+      const host =
+        img.closest('[data-testid="tweetPhoto"]') ||
+        img.closest('a[href*="/photo/"]') ||
+        img.parentElement;
+      if (!host) continue;
+      if (host.querySelector('video')) continue;
+      if (isGifMedia(img, host)) continue;
+
+      attachFloatingButton(host, img, 'image');
+    }
+
+    const count = document.querySelectorAll('.xdow-dl-btn').length;
+    if (count !== lastLoggedButtonCount) {
+      lastLoggedButtonCount = count;
+      console.debug('[XDow] Active media buttons:', count);
+    }
+  }
+
+  let scanTimer = null;
+  function scheduleMediaScan() {
+    if (scanTimer) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      scanMedia();
+    }, 150);
+  }
+
+  function initFloatingButtons() {
+    if (!document.body) return;
+    console.debug('[XDow] Floating media buttons initialized');
+    scanMedia();
+
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if ((m.addedNodes && m.addedNodes.length > 0) || m.type === 'attributes') {
+          scheduleMediaScan();
+          break;
+        }
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['src']
+    });
+
+    // Lightweight periodic rescan for SPA navigation and lazy hydration
+    setInterval(scanMedia, 1000);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initFloatingButtons, { once: true });
+  } else {
+    initFloatingButtons();
+  }
 })();

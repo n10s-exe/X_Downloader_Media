@@ -69,6 +69,21 @@ const LIKES_QUERY_IDS = [
   '2ICDjqPd81cCtonQEV2O0Q'
 ];
 
+// Fallback GraphQL query IDs for single-tweet video resolution (IDM floating button)
+const TWEET_RESULT_BY_REST_ID_QUERY_IDS = [
+  'zAz9764BcLZOJ0JU2wrd1A',
+  '0hWvDhmW8YQ-S_ib3azIrw',
+  'DJS3BdhUhcaEpZ7B7irJDg',
+  'oSBAzPwnB3u5R9KqxIFfmQ'
+];
+
+const TWEET_DETAIL_QUERY_IDS = [
+  'nBS-WpgA6ZG0CyNHD517Sg',
+  'xOhkmRac04YFZmOzU9PJHg',
+  'B9_KmbkIOwb6j3hR6e0P2g',
+  'VWFGpvAGkZMGRKGe3GFFnA'
+];
+
 // Required Twitter GraphQL UserMedia feature flags
 const GRAPHQL_FEATURES = {
   responsive_web_graphql_exclude_directive_enabled: true,
@@ -2189,4 +2204,224 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: true });
     return true;
   }
+  if (message.action === 'DOWNLOAD_SINGLE_MEDIA') {
+    (async () => {
+      try {
+        const cleanUser =
+          String(message.username || 'x_media')
+            .replace(/^@+/, '')
+            .replace(/[^a-zA-Z0-9_]/g, '') || 'x_media';
+        const cleanTweetId =
+          String(message.tweetId || Date.now()).replace(/[^0-9]/g, '') || String(Date.now());
+        const idx = Math.max(1, parseInt(message.mediaIndex, 10) || 1);
+
+        if (message.mediaType === 'image') {
+          if (!message.url || typeof message.url !== 'string') {
+            sendResponse({ ok: false, error: 'Missing image URL.' });
+            return;
+          }
+          const orig = toOriginalQualityUrl(message.url);
+          const extName = String(orig.format || 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
+          const filename = `${cleanUser}_${cleanTweetId}_img${idx}.${extName}`;
+          currentDownloadFilename = filename;
+
+          const downloadId = await ext.downloads.download({
+            url: orig.url,
+            filename: filename,
+            conflictAction: 'uniquify',
+            saveAs: false
+          });
+          currentDownloadId = downloadId;
+          sendResponse({ ok: true, downloadId, filename });
+          return;
+        }
+
+        if (message.mediaType === 'video') {
+          if (!message.tweetId) {
+            sendResponse({ ok: false, error: 'Could not determine tweet ID for video.' });
+            return;
+          }
+          const session = await extractSessionCookies(senderStoreId);
+          if (!session.ct0 || !session.authToken) {
+            sendResponse({ ok: false, error: 'Sign in to X to download videos.' });
+            return;
+          }
+
+          const resolved = await resolveTweetVideoMp4(
+            cleanTweetId,
+            session,
+            Math.max(0, (parseInt(message.mediaIndex, 10) || 1) - 1)
+          );
+          if (resolved.isGif) {
+            sendResponse({ ok: false, error: 'GIFs are excluded.' });
+            return;
+          }
+
+          const finalUser = resolved.screenName || cleanUser;
+          const filename = `${finalUser}_${cleanTweetId}_vid${idx}.mp4`;
+          currentDownloadFilename = filename;
+
+          const downloadId = await ext.downloads.download({
+            url: resolved.videoUrl,
+            filename: filename,
+            conflictAction: 'uniquify',
+            saveAs: false
+          });
+          currentDownloadId = downloadId;
+          sendResponse({ ok: true, downloadId, filename });
+          return;
+        }
+
+        sendResponse({ ok: false, error: 'Unsupported media type.' });
+      } catch (err) {
+        currentDownloadFilename = null;
+        sendResponse({ ok: false, error: err?.message || 'Download failed.' });
+      }
+    })();
+    return true;
+  }
 });
+
+/**
+ * Resolves the highest-bitrate video/mp4 URL for a single tweet via authenticated GraphQL
+ * (TweetResultByRestId -> TweetDetail fallback). Strictly skips animated_gif entries.
+ */
+async function resolveTweetVideoMp4(tweetId, session, videoIndex = 0) {
+  const headers = buildApiHeaders(session.ct0);
+  const features = dynamicConfig.features || GRAPHQL_FEATURES;
+
+  function findVideosInPayload(json) {
+    const foundVideos = [];
+    let sawGif = false;
+    let authorScreenName = null;
+
+    function inspectTweet(tweet) {
+      if (!tweet || typeof tweet !== 'object') return;
+      const t = tweet.__typename === 'TweetWithVisibilityResults' ? tweet.tweet : tweet;
+      if (!t || !t.legacy) return;
+
+      const tId = String(t.rest_id || t.legacy.id_str || '');
+      if (tId && tId !== String(tweetId)) return;
+
+      const userRes = t.core?.user_results?.result;
+      const sn = userRes?.legacy?.screen_name || userRes?.core?.screen_name;
+      if (sn && !authorScreenName) {
+        authorScreenName = String(sn).replace(/[^a-zA-Z0-9_]/g, '');
+      }
+
+      const rawMedia = t.legacy.extended_entities?.media || t.legacy.entities?.media || [];
+      for (const item of rawMedia) {
+        if (item.type === 'animated_gif') {
+          sawGif = true;
+          continue;
+        }
+        if (item.type === 'video') {
+          const bestUrl = getBestVideoVariant(item.video_info);
+          if (bestUrl && !foundVideos.some((v) => v.videoUrl === bestUrl)) {
+            foundVideos.push({
+              videoUrl: bestUrl,
+              mediaId: item.id_str || String(foundVideos.length + 1)
+            });
+          }
+        }
+      }
+    }
+
+    function walk(node) {
+      if (!node || typeof node !== 'object') return;
+      if (node.__typename === 'Tweet' || node.__typename === 'TweetWithVisibilityResults') {
+        inspectTweet(node);
+      }
+      if (node.tweetResult?.result) inspectTweet(node.tweetResult.result);
+      if (node.tweet_results?.result) inspectTweet(node.tweet_results.result);
+      if (Array.isArray(node)) {
+        for (const el of node) walk(el);
+      } else {
+        for (const k of Object.keys(node)) walk(node[k]);
+      }
+    }
+
+    walk(json?.data || json);
+    return { foundVideos, sawGif, authorScreenName };
+  }
+
+  let lastError = null;
+
+  // 1. Try TweetResultByRestId
+  const restIds = Array.from(
+    new Set([dynamicConfig.queryIds['TweetResultByRestId'], ...TWEET_RESULT_BY_REST_ID_QUERY_IDS].filter(Boolean))
+  );
+  const restVars = {
+    tweetId: String(tweetId),
+    withCommunity: false,
+    includePromotedContent: false,
+    withVoice: false
+  };
+
+  for (const qId of restIds) {
+    try {
+      const url = `${session.baseUrl}/i/api/graphql/${qId}/TweetResultByRestId?variables=${encodeURIComponent(
+        JSON.stringify(restVars)
+      )}&features=${encodeURIComponent(JSON.stringify(features))}`;
+      const resp = await fetch(url, { method: 'GET', headers, credentials: 'include' });
+      if (resp.status === 401) throw createTypedError('Session expired (401).', 'AUTH_EXPIRED');
+      if (resp.status === 429) throw createTypedError('Rate limit reached (429).', 'RATE_LIMIT');
+      if (!resp.ok) {
+        lastError = new Error(`HTTP ${resp.status}`);
+        continue;
+      }
+      const json = await resp.json();
+      const { foundVideos, sawGif, authorScreenName } = findVideosInPayload(json);
+      if (foundVideos.length > 0) {
+        const chosen = foundVideos[videoIndex] || foundVideos[0];
+        return { videoUrl: chosen.videoUrl, mediaId: chosen.mediaId, screenName: authorScreenName };
+      }
+      if (sawGif) return { isGif: true };
+    } catch (err) {
+      if (err.code === 'AUTH_EXPIRED' || err.code === 'RATE_LIMIT') throw err;
+      lastError = err;
+    }
+  }
+
+  // 2. Fallback: TweetDetail
+  const detailIds = Array.from(
+    new Set([dynamicConfig.queryIds['TweetDetail'], ...TWEET_DETAIL_QUERY_IDS].filter(Boolean))
+  );
+  const detailVars = {
+    focalTweetId: String(tweetId),
+    with_rux_injections: false,
+    rankingMode: 'Relevance',
+    includePromotedContent: true,
+    withCommunity: true,
+    withQuickPromoteEligibilityTweetFields: true,
+    withBirdwatchNotes: true,
+    withVoice: true
+  };
+
+  for (const qId of detailIds) {
+    try {
+      const url = `${session.baseUrl}/i/api/graphql/${qId}/TweetDetail?variables=${encodeURIComponent(
+        JSON.stringify(detailVars)
+      )}&features=${encodeURIComponent(JSON.stringify(features))}`;
+      const resp = await fetch(url, { method: 'GET', headers, credentials: 'include' });
+      if (resp.status === 401) throw createTypedError('Session expired (401).', 'AUTH_EXPIRED');
+      if (resp.status === 429) throw createTypedError('Rate limit reached (429).', 'RATE_LIMIT');
+      if (!resp.ok) {
+        lastError = new Error(`HTTP ${resp.status}`);
+        continue;
+      }
+      const json = await resp.json();
+      const { foundVideos, sawGif, authorScreenName } = findVideosInPayload(json);
+      if (foundVideos.length > 0) {
+        const chosen = foundVideos[videoIndex] || foundVideos[0];
+        return { videoUrl: chosen.videoUrl, mediaId: chosen.mediaId, screenName: authorScreenName };
+      }
+      if (sawGif) return { isGif: true };
+    } catch (err) {
+      if (err.code === 'AUTH_EXPIRED' || err.code === 'RATE_LIMIT') throw err;
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Could not resolve MP4 video stream for this post.');
+}

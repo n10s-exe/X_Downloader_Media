@@ -1,0 +1,83 @@
+/* XDow — IDM-Style Floating Download Button (CSP-Safe Extension Stylesheet) */
+
+.xdow-dl-btn {
+  position: absolute !important;
+  top: 10px !important;
+  right: 10px !important;
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px !important;
+  min-height: 34px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  visibility: visible !important;
+  opacity: 0.9 !important;
+  z-index: 2147483647 !important;
+  background: rgba(15, 20, 25, 0.88) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.35) !important;
+  border-radius: 9999px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45) !important;
+  cursor: pointer !important;
+  pointer-events: auto !important;
+  box-sizing: border-box !important;
+  outline: none !important;
+  transition: opacity 0.15s ease, transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+}
+
+.xdow-dl-btn:hover,
+.xdow-dl-btn:focus-visible,
+.xdow-dl-btn[data-state="loading"],
+.xdow-dl-btn[data-state="done"],
+.xdow-dl-btn[data-state="error"] {
+  opacity: 1 !important;
+}
+
+.xdow-dl-btn:hover {
+  background: rgba(9, 9, 11, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.6) !important;
+  transform: scale(1.06) !important;
+}
+
+.xdow-dl-btn:active {
+  transform: scale(0.94) !important;
+}
+
+.xdow-dl-btn[data-state="done"] {
+  color: #10b981 !important;
+  border-color: rgba(16, 185, 129, 0.7) !important;
+}
+
+.xdow-dl-btn[data-state="error"] {
+  color: #ef4444 !important;
+  border-color: rgba(239, 68, 68, 0.7) !important;
+}
+
+.xdow-dl-btn svg {
+  width: 18px !important;
+  height: 18px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.xdow-dl-spinner {
+  width: 15px !important;
+  height: 15px !important;
+  border: 2px solid rgba(255, 255, 255, 0.28) !important;
+  border-top-color: #ffffff !important;
+  border-radius: 50% !important;
+  animation: xdow-dl-spin 0.7s linear infinite !important;
+  box-sizing: border-box !important;
+  display: block !important;
+}
+
+@keyframes xdow-dl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
