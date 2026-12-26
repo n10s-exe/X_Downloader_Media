@@ -1,0 +1,28 @@
+# Build & Release Packages
+*.zip
+*.xpi
+*.crx
+*.pem
+
+# Secrets & Environment
+.env
+.env.*
+
+# Logs & Debug Dumps
+*.log
+*.har
+npm-debug.log*
+
+# Dependencies
+node_modules/
+
+# OS Artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
